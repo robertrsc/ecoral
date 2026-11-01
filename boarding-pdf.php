@@ -48,6 +48,12 @@ if ($event_id > 0) {
     $stmtGoing->execute([$event_id]);
     $member_ids = array_map('intval', $stmtGoing->fetchAll(PDO::FETCH_COLUMN));
 
+    $rawExcludedIds = $_GET['exclude_ids'] ?? $_POST['exclude_ids'] ?? [];
+    if (is_string($rawExcludedIds)) {
+        $rawExcludedIds = array_filter(explode(',', $rawExcludedIds));
+    }
+    $excludedIds = array_values(array_unique(array_filter(array_map('intval', (array)$rawExcludedIds))));
+
     // O gestor pode complementar a lista com membros que ainda não responderam
     // ao evento. Os IDs são sempre validados no servidor para o coral do evento.
     $rawAdditionalIds = $_GET['additional_ids'] ?? $_POST['additional_ids'] ?? [];
@@ -62,6 +68,18 @@ if ($event_id > 0) {
         $stmtAdditional->execute(array_merge([intval($event['choir_id'])], $additionalIds));
         $validatedAdditionalIds = array_map('intval', $stmtAdditional->fetchAll(PDO::FETCH_COLUMN));
         $member_ids = array_values(array_unique(array_merge($member_ids, $validatedAdditionalIds)));
+    }
+
+    // Só é possível excluir da lista alguém que tenha confirmado este evento.
+    // A exclusão afeta apenas este PDF, sem alterar a resposta registrada na Agenda.
+    if (!empty($excludedIds)) {
+        $excludedPlaceholders = implode(',', array_fill(0, count($excludedIds), '?'));
+        $stmtExcluded = $pdo->prepare("SELECT member_id FROM event_responses
+                                       WHERE event_id = ? AND response = 'going'
+                                         AND member_id IN ($excludedPlaceholders)");
+        $stmtExcluded->execute(array_merge([$event_id], $excludedIds));
+        $validatedExcludedIds = array_map('intval', $stmtExcluded->fetchAll(PDO::FETCH_COLUMN));
+        $member_ids = array_values(array_diff($member_ids, $validatedExcludedIds));
     }
 } elseif (!is_admin_user() && ($loggedUser['role'] ?? '') !== 'colaborador') {
     set_flash_message('error', 'Você não tem permissão para emitir a lista de embarque.');

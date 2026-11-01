@@ -39,7 +39,7 @@ if (isset($_GET['ajax_action']) && $_GET['ajax_action'] === 'get_event_responses
         }
         
         // Buscar confirmados ("Irei")
-        $stmtG = $pdo->prepare("SELECT u.name, u.voice_type, er.updated_at 
+        $stmtG = $pdo->prepare("SELECT u.id, u.name, u.voice_type, er.updated_at
                                 FROM event_responses er 
                                 JOIN users u ON er.member_id = u.id 
                                 WHERE er.event_id = ? AND er.response = 'going' 
@@ -748,6 +748,14 @@ require_once __DIR__ . '/layout_header.php';
                 </div>
                 <form action="boarding-pdf.php" method="GET" target="_blank">
                     <input type="hidden" name="event_id" id="boarding_event_id">
+                    <div class="mb-4">
+                        <p class="text-xs font-bold text-slate-600 dark:text-slate-300 mb-2">Confirmados automaticamente</p>
+                        <div id="boarding_going_members" class="max-h-40 overflow-y-auto border border-slate-100 dark:border-slate-700 rounded-xl divide-y divide-slate-100 dark:divide-slate-700">
+                            <p class="p-3 text-xs text-slate-400">Carregando confirmações...</p>
+                        </div>
+                        <p class="text-[10px] text-slate-400 mt-2">Assinale “Remover da lista” caso alguém tenha desistido. Isso não altera a resposta registrada na Agenda.</p>
+                    </div>
+                    <p class="text-xs font-bold text-slate-600 dark:text-slate-300 mb-2">Incluir membros adicionais</p>
                     <div class="max-h-72 overflow-y-auto border border-slate-100 dark:border-slate-700 rounded-xl divide-y divide-slate-100 dark:divide-slate-700">
                         <?php foreach ($members as $member): ?>
                             <label class="flex items-center gap-3 p-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/40">
@@ -921,7 +929,35 @@ function closeAttendanceModal() {
 function openBoardingModal(eventId, eventTitle) {
     document.getElementById('boarding_event_id').value = eventId;
     document.getElementById('boarding_event_title').textContent = eventTitle;
+    document.querySelectorAll('#modal-boarding-members input[type="checkbox"]').forEach(input => {
+        input.checked = false;
+    });
+    const goingMembers = document.getElementById('boarding_going_members');
+    goingMembers.innerHTML = '<p class="p-3 text-xs text-slate-400">Carregando confirmações...</p>';
     document.getElementById('modal-boarding-members').classList.remove('hidden');
+
+    fetch(`schedule.php?ajax_action=get_event_responses&event_id=${eventId}${isSuperadminQuery()}`)
+        .then(response => response.json())
+        .then(data => {
+            if (!data.success) {
+                goingMembers.innerHTML = `<p class="p-3 text-xs text-red-500">${escapeHtml(data.error || 'Não foi possível carregar as confirmações.')}</p>`;
+                return;
+            }
+            if (data.going.length === 0) {
+                goingMembers.innerHTML = '<p class="p-3 text-xs text-slate-400">Nenhum membro confirmou presença.</p>';
+                return;
+            }
+            goingMembers.innerHTML = data.going.map(member => `
+                <label class="flex items-center gap-3 p-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/40">
+                    <input type="checkbox" name="exclude_ids[]" value="${member.id}" class="rounded border-slate-300 text-red-500 focus:ring-red-500">
+                    <span class="text-sm text-slate-700 dark:text-slate-200">Remover da lista: ${escapeHtml(member.name)}</span>
+                    <span class="text-[10px] text-slate-400 ml-auto">${escapeHtml(member.voice_type || 'Sem naipe')}</span>
+                </label>
+            `).join('');
+        })
+        .catch(() => {
+            goingMembers.innerHTML = '<p class="p-3 text-xs text-red-500">Erro de rede ao carregar as confirmações.</p>';
+        });
 }
 
 function closeBoardingModal() {
