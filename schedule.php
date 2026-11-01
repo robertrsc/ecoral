@@ -448,6 +448,21 @@ require_once __DIR__ . '/layout_header.php';
                                     Ver Lista
                                 </button>
                             </div>
+                            <?php if ($ev['count_going'] > 0): ?>
+                                <a href="boarding-pdf.php?event_id=<?= $ev['id'] ?>"
+                                   class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-coral-500 hover:bg-coral-600 text-white text-xs font-bold shadow-sm transition-all">
+                                    🚌 Baixar Lista de Embarque (PDF)
+                                </a>
+                            <?php else: ?>
+                                <p class="text-[10px] text-slate-400 text-center py-2">
+                                    Nenhuma presença confirmada ainda; inclua membros manualmente abaixo, se necessário.
+                                </p>
+                            <?php endif; ?>
+                            <button type="button"
+                                    onclick='openBoardingModal(<?= $ev['id'] ?>, <?= htmlspecialchars(json_encode($ev['title']), ENT_QUOTES, 'UTF-8') ?>)'
+                                    class="w-full mt-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-coral-200 text-coral-600 hover:bg-coral-50 dark:border-coral-900/60 dark:text-coral-400 dark:hover:bg-coral-950/20 text-xs font-bold transition-all">
+                                + Incluir outros membros na lista
+                            </button>
                         <?php endif; ?>
 
                         <?php if ($user['role'] === 'membro'): ?>
@@ -719,6 +734,40 @@ require_once __DIR__ . '/layout_header.php';
         </div>
     </div>
 
+    <!-- Modal 4: Complementar Lista de Embarque -->
+    <div id="modal-boarding-members" class="fixed inset-0 z-50 overflow-y-auto hidden">
+        <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
+            <div class="fixed inset-0 transition-opacity bg-slate-900/80 backdrop-blur-sm" onclick="closeBoardingModal()"></div>
+            <span class="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>
+            <div class="inline-block align-bottom bg-white dark:bg-slate-800 rounded-2xl text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-xl sm:w-full border border-slate-100 dark:border-slate-700/50 p-6 md:p-8 relative">
+                <button type="button" onclick="closeBoardingModal()" class="absolute top-4 right-4 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">❌</button>
+                <div class="mb-5 pr-6">
+                    <h3 class="text-lg font-bold font-outfit text-slate-900 dark:text-white">Complementar Lista de Embarque</h3>
+                    <p class="text-xs text-slate-400 mt-1" id="boarding_event_title"></p>
+                    <p class="text-xs text-slate-500 dark:text-slate-300 mt-3">Os confirmados em “Irei” já serão incluídos automaticamente. Assinale abaixo somente quem deve ser adicionado à lista.</p>
+                </div>
+                <form action="boarding-pdf.php" method="GET" target="_blank">
+                    <input type="hidden" name="event_id" id="boarding_event_id">
+                    <div class="max-h-72 overflow-y-auto border border-slate-100 dark:border-slate-700 rounded-xl divide-y divide-slate-100 dark:divide-slate-700">
+                        <?php foreach ($members as $member): ?>
+                            <label class="flex items-center gap-3 p-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/40">
+                                <input type="checkbox" name="additional_ids[]" value="<?= $member['id'] ?>" class="rounded border-slate-300 text-coral-500 focus:ring-coral-500">
+                                <span class="text-sm text-slate-700 dark:text-slate-200"><?= htmlspecialchars($member['name']) ?></span>
+                                <?php if (!empty($member['voice_type'])): ?>
+                                    <span class="text-[10px] text-slate-400 ml-auto"><?= htmlspecialchars($member['voice_type']) ?></span>
+                                <?php endif; ?>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                    <div class="flex justify-end gap-3 mt-6">
+                        <button type="button" onclick="closeBoardingModal()" class="px-4 py-2 text-xs font-semibold text-slate-500 hover:text-slate-700">Cancelar</button>
+                        <button type="submit" class="px-4 py-2 rounded-lg bg-coral-500 hover:bg-coral-600 text-white text-xs font-bold shadow-sm">Baixar PDF</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
 <?php endif; ?>
 
 <script>
@@ -867,6 +916,16 @@ function openAttendanceModal(eventId) {
 
 function closeAttendanceModal() {
     document.getElementById('modal-responses-list').classList.add('hidden');
+}
+
+function openBoardingModal(eventId, eventTitle) {
+    document.getElementById('boarding_event_id').value = eventId;
+    document.getElementById('boarding_event_title').textContent = eventTitle;
+    document.getElementById('modal-boarding-members').classList.remove('hidden');
+}
+
+function closeBoardingModal() {
+    document.getElementById('modal-boarding-members').classList.add('hidden');
 }
 
 function isSuperadminQuery() {

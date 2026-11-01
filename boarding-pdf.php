@@ -19,22 +19,70 @@ if (file_exists(__DIR__ . '/db_schema.php')) {
 }
 
 $loggedUser = get_logged_user();
-if (!is_admin_user() && ($loggedUser['role'] ?? '') !== 'colaborador') {
+$event_id = intval($_GET['event_id'] ?? $_POST['event_id'] ?? 0);
+$event = null;
+
+// Quando a lista é solicitada pela Agenda, ela deve conter exclusivamente os
+// membros que responderam "Irei" ao evento e só pode ser emitida por quem
+// administra a agenda.
+if ($event_id > 0) {
+    if (!has_permission('manage_schedule')) {
+        set_flash_message('error', 'Você não tem permissão para emitir a lista de embarque deste evento.');
+        header('Location: schedule.php');
+        exit;
+    }
+
+    $stmtEvent = $pdo->prepare('SELECT id, choir_id, title, start_time, location FROM events WHERE id = ?');
+    $stmtEvent->execute([$event_id]);
+    $event = $stmtEvent->fetch();
+
+    if (!$event || (!is_superadmin() && intval($event['choir_id']) !== intval($loggedUser['choir_id']))) {
+        set_flash_message('error', 'Evento não encontrado ou acesso não autorizado.');
+        header('Location: schedule.php');
+        exit;
+    }
+
+    $stmtGoing = $pdo->prepare("SELECT er.member_id
+                                FROM event_responses er
+                                WHERE er.event_id = ? AND er.response = 'going'");
+    $stmtGoing->execute([$event_id]);
+    $member_ids = array_map('intval', $stmtGoing->fetchAll(PDO::FETCH_COLUMN));
+
+    // O gestor pode complementar a lista com membros que ainda não responderam
+    // ao evento. Os IDs são sempre validados no servidor para o coral do evento.
+    $rawAdditionalIds = $_GET['additional_ids'] ?? $_POST['additional_ids'] ?? [];
+    if (is_string($rawAdditionalIds)) {
+        $rawAdditionalIds = array_filter(explode(',', $rawAdditionalIds));
+    }
+    $additionalIds = array_values(array_unique(array_filter(array_map('intval', (array)$rawAdditionalIds))));
+    if (!empty($additionalIds)) {
+        $additionalPlaceholders = implode(',', array_fill(0, count($additionalIds), '?'));
+        $stmtAdditional = $pdo->prepare("SELECT id FROM users
+                                         WHERE choir_id = ? AND role = 'membro' AND id IN ($additionalPlaceholders)");
+        $stmtAdditional->execute(array_merge([intval($event['choir_id'])], $additionalIds));
+        $validatedAdditionalIds = array_map('intval', $stmtAdditional->fetchAll(PDO::FETCH_COLUMN));
+        $member_ids = array_values(array_unique(array_merge($member_ids, $validatedAdditionalIds)));
+    }
+} elseif (!is_admin_user() && ($loggedUser['role'] ?? '') !== 'colaborador') {
     set_flash_message('error', 'Você não tem permissão para emitir a lista de embarque.');
     header("Location: members.php");
     exit;
 }
 
 // Obter IDs dos membros selecionados (suporta GET ou POST)
-$raw_ids = $_GET['ids'] ?? $_POST['member_ids'] ?? [];
-if (is_string($raw_ids)) {
-    $raw_ids = array_filter(explode(',', $raw_ids));
+if ($event_id <= 0) {
+    $raw_ids = $_GET['ids'] ?? $_POST['member_ids'] ?? [];
+    if (is_string($raw_ids)) {
+        $raw_ids = array_filter(explode(',', $raw_ids));
+    }
+    $member_ids = array_map('intval', array_filter((array)$raw_ids));
 }
-$member_ids = array_map('intval', array_filter((array)$raw_ids));
 
 if (empty($member_ids)) {
-    set_flash_message('warning', 'Por favor, assinale ao menos um membro para gerar a Lista de Embarque.');
-    header("Location: members.php");
+    set_flash_message('warning', $event_id > 0
+        ? 'Este evento ainda não possui membros com presença confirmada.'
+        : 'Por favor, assinale ao menos um membro para gerar a Lista de Embarque.');
+    header($event_id > 0 ? 'Location: schedule.php' : 'Location: members.php');
     exit;
 }
 
@@ -115,6 +163,7 @@ class BoardingPDF extends FPDF {
     public $choirName = '';
     public $choirLogo = '';
     public $loggedUserName = '';
+    public $eventDescription = '';
 
     function Header() {
         $hasLogo = false;
@@ -153,6 +202,11 @@ class BoardingPDF extends FPDF {
         $this->SetX($leftMargin);
         $emissionInfo = 'Emissão: ' . date('d/m/Y H:i') . ' | Emitido por: ' . $this->loggedUserName;
         $this->Cell(0, 4, safePdfStr($emissionInfo), 0, 1, 'L');
+
+        if ($this->eventDescription !== '') {
+            $this->SetX($leftMargin);
+            $this->Cell(0, 4, safePdfStr('Evento: ' . $this->eventDescription), 0, 1, 'L');
+        }
         
         $this->Ln(4);
         
@@ -178,6 +232,13 @@ try {
     $pdf->choirName = $choirName;
     $pdf->choirLogo = $choirLogo;
     $pdf->loggedUserName = $loggedUser['name'] ?? 'Administrador';
+    if ($event) {
+        $eventDescription = $event['title'] . ' — ' . date('d/m/Y H:i', strtotime($event['start_time']));
+        if (!empty($event['location'])) {
+            $eventDescription .= ' — ' . $event['location'];
+        }
+        $pdf->eventDescription = $eventDescription;
+    }
 
     $pdf->SetMargins(12, 10, 12);
     $pdf->SetAutoPageBreak(true, 25);
@@ -282,7 +343,9 @@ try {
     // Enviar cabeçalhos HTTP explícitos para servidores cPanel / Apache suPHP
     header('Content-Type: application/pdf');
     header('Content-Length: ' . strlen($pdfBinary));
-    header('Content-Disposition: inline; filename="lista_embarque_' . date('Ymd_His') . '.pdf"');
+    $disposition = $event_id > 0 ? 'attachment' : 'inline';
+    $filenamePrefix = $event_id > 0 ? 'lista_embarque_evento_' : 'lista_embarque_';
+    header('Content-Disposition: ' . $disposition . '; filename="' . $filenamePrefix . date('Ymd_His') . '.pdf"');
     header('Cache-Control: private, max-age=0, must-revalidate');
     header('Pragma: public');
 
