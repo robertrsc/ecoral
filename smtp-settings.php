@@ -57,7 +57,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         if ($sent) {
             $success = "E-mail de teste processado! Verifique a caixa de entrada de '{$test_email}'.";
         } else {
-            $error = "O envio do e-mail de teste falhou. Verifique as credenciais SMTP informadas ou consulte o log de erros.";
+            $error = !is_readable(__DIR__ . '/vendor/autoload.php')
+                ? 'O envio falhou: as dependências do Composer não estão instaladas ou acessíveis no servidor (vendor/autoload.php).'
+                : 'O envio do e-mail de teste falhou. Verifique as configurações SMTP e consulte o log de erros do servidor.';
         }
     }
 }

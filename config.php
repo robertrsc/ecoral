@@ -242,35 +242,43 @@ function send_email($toEmail, $toName, $subject, $body) {
         $smtp = null;
     }
     
-    // Se o PHPMailer estiver instalado e tivermos SMTP configurado com credenciais reais
+    // Com SMTP real configurado, nunca simular um envio bem-sucedido.
     if ($smtp && $smtp['host'] !== 'smtp.example.com') {
-        require_once __DIR__ . '/vendor/autoload.php'; // Ou check normal
-        
-        // Vamos tentar enviar com PHPMailer se instalado
-        if (class_exists('PHPMailer\PHPMailer\PHPMailer')) {
-            $mail = new PHPMailer\PHPMailer\PHPMailer(true);
-            try {
-                $mail->isSMTP();
-                $mail->Host = $smtp['host'];
-                $mail->SMTPAuth = !empty($smtp['username']);
-                $mail->Username = $smtp['username'];
-                $mail->Password = $smtp['password'];
-                $mail->SMTPSecure = $smtp['encryption'];
-                $mail->Port = $smtp['port'];
-                $mail->CharSet = 'UTF-8';
-                
-                $mail->setFrom($smtp['from_email'], $smtp['from_name']);
-                $mail->addAddress($toEmail, $toName);
-                
-                $mail->isHTML(true);
-                $mail->Subject = $subject;
-                $mail->Body = $body;
-                
-                return $mail->send();
-            } catch (Exception $e) {
-                // Registrar erro em log ou sessão
-                error_log("PHPMailer error: " . $mail->ErrorInfo);
+        $autoload = __DIR__ . '/vendor/autoload.php';
+        if (!is_readable($autoload)) {
+            error_log('SMTP: dependências do Composer ausentes ou inacessíveis (vendor/autoload.php).');
+            return false;
+        }
+
+        try {
+            require_once $autoload;
+            if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
+                error_log('SMTP: PHPMailer não está instalado.');
+                return false;
             }
+
+            $mail = new PHPMailer\PHPMailer\PHPMailer(true);
+            $mail->isSMTP();
+            $mail->Host = $smtp['host'];
+            $mail->SMTPAuth = !empty($smtp['username']);
+            $mail->Username = $smtp['username'];
+            $mail->Password = $smtp['password'];
+            $mail->SMTPSecure = $smtp['encryption'] === 'none' ? '' : $smtp['encryption'];
+            $mail->SMTPAutoTLS = $smtp['encryption'] !== 'none';
+            $mail->Port = (int) $smtp['port'];
+            $mail->CharSet = 'UTF-8';
+
+            $mail->setFrom($smtp['from_email'], $smtp['from_name']);
+            $mail->addAddress($toEmail, $toName);
+
+            $mail->isHTML(true);
+            $mail->Subject = $subject;
+            $mail->Body = $body;
+
+            return $mail->send();
+        } catch (Throwable $e) {
+            error_log('SMTP: falha ao enviar e-mail: ' . $e->getMessage());
+            return false;
         }
     }
     
