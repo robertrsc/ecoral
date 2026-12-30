@@ -57,8 +57,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         if ($sent) {
             $success = "E-mail de teste processado! Verifique a caixa de entrada de '{$test_email}'.";
         } else {
-            $error = !is_readable(__DIR__ . '/vendor/autoload.php')
-                ? 'O envio falhou: as dependências do Composer não estão instaladas ou acessíveis no servidor (vendor/autoload.php).'
+            $mailerDir = __DIR__ . '/lib/phpmailer/';
+            $mailerReady = is_readable($mailerDir . 'Exception.php')
+                && is_readable($mailerDir . 'PHPMailer.php')
+                && is_readable($mailerDir . 'SMTP.php');
+            $error = !$mailerReady
+                ? 'O envio falhou: a biblioteca PHPMailer não está acessível em lib/phpmailer no servidor.'
                 : 'O envio do e-mail de teste falhou. Verifique as configurações SMTP e consulte o log de erros do servidor.';
         }
     }

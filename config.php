@@ -244,17 +244,14 @@ function send_email($toEmail, $toName, $subject, $body) {
     
     // Com SMTP real configurado, nunca simular um envio bem-sucedido.
     if ($smtp && $smtp['host'] !== 'smtp.example.com') {
-        $autoload = __DIR__ . '/vendor/autoload.php';
-        if (!is_readable($autoload)) {
-            error_log('SMTP: dependências do Composer ausentes ou inacessíveis (vendor/autoload.php).');
-            return false;
-        }
-
         try {
-            require_once $autoload;
-            if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
-                error_log('SMTP: PHPMailer não está instalado.');
-                return false;
+            $mailerDir = __DIR__ . '/lib/phpmailer/';
+            foreach (['Exception.php', 'PHPMailer.php', 'SMTP.php'] as $mailerFile) {
+                if (!is_readable($mailerDir . $mailerFile)) {
+                    error_log('SMTP: biblioteca PHPMailer ausente ou inacessível em lib/phpmailer.');
+                    return false;
+                }
+                require_once $mailerDir . $mailerFile;
             }
 
             $mail = new PHPMailer\PHPMailer\PHPMailer(true);
