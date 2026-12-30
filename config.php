@@ -231,8 +231,9 @@ function format_date($date) {
 }
 
 // Função de envio de e-mail mock/real
-function send_email($toEmail, $toName, $subject, $body) {
+function send_email($toEmail, $toName, $subject, $body, &$diagnostic = null) {
     global $pdo;
+    $diagnostic = null;
     
     // Carregar configurações SMTP do banco
     try {
@@ -248,7 +249,8 @@ function send_email($toEmail, $toName, $subject, $body) {
             $mailerDir = __DIR__ . '/lib/phpmailer/';
             foreach (['Exception.php', 'PHPMailer.php', 'SMTP.php'] as $mailerFile) {
                 if (!is_readable($mailerDir . $mailerFile)) {
-                    error_log('SMTP: biblioteca PHPMailer ausente ou inacessível em lib/phpmailer.');
+                    $diagnostic = 'Biblioteca PHPMailer ausente ou inacessível em lib/phpmailer.';
+                    error_log('SMTP: ' . $diagnostic);
                     return false;
                 }
                 require_once $mailerDir . $mailerFile;
@@ -272,9 +274,23 @@ function send_email($toEmail, $toName, $subject, $body) {
             $mail->Subject = $subject;
             $mail->Body = $body;
 
-            return $mail->send();
+            $sent = $mail->send();
+            if (!$sent) {
+                $diagnostic = $mail->ErrorInfo ?: 'O servidor SMTP não confirmou o envio.';
+                if (!empty($smtp['password'])) {
+                    $diagnostic = str_replace($smtp['password'], '[oculto]', $diagnostic);
+                }
+                $diagnostic = substr(preg_replace('/[\x00-\x1F\x7F]+/', ' ', $diagnostic), 0, 500);
+                error_log('SMTP: falha ao enviar e-mail: ' . $diagnostic);
+            }
+            return $sent;
         } catch (Throwable $e) {
-            error_log('SMTP: falha ao enviar e-mail: ' . $e->getMessage());
+            $diagnostic = isset($mail) && $mail->ErrorInfo ? $mail->ErrorInfo : $e->getMessage();
+            if (!empty($smtp['password'])) {
+                $diagnostic = str_replace($smtp['password'], '[oculto]', $diagnostic);
+            }
+            $diagnostic = substr(preg_replace('/[\x00-\x1F\x7F]+/', ' ', $diagnostic), 0, 500);
+            error_log('SMTP: falha ao enviar e-mail: ' . $diagnostic);
             return false;
         }
     }

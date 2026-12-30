@@ -52,18 +52,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             <p>Data e Hora do teste: " . date('d/m/Y H:i:s') . "</p>
         ";
         
-        $sent = send_email($test_email, "Destinatário de Teste", $subject, $body);
+        $diagnostic = null;
+        $sent = send_email($test_email, "Destinatário de Teste", $subject, $body, $diagnostic);
         
         if ($sent) {
             $success = "E-mail de teste processado! Verifique a caixa de entrada de '{$test_email}'.";
         } else {
-            $mailerDir = __DIR__ . '/lib/phpmailer/';
-            $mailerReady = is_readable($mailerDir . 'Exception.php')
-                && is_readable($mailerDir . 'PHPMailer.php')
-                && is_readable($mailerDir . 'SMTP.php');
-            $error = !$mailerReady
-                ? 'O envio falhou: a biblioteca PHPMailer não está acessível em lib/phpmailer no servidor.'
-                : 'O envio do e-mail de teste falhou. Verifique as configurações SMTP e consulte o log de erros do servidor.';
+            $error = 'O envio do e-mail de teste falhou.';
+            if ($diagnostic) {
+                $error .= ' Detalhe técnico: ' . $diagnostic;
+            } else {
+                $error .= ' Consulte o log de erros do servidor.';
+            }
         }
     }
 }
