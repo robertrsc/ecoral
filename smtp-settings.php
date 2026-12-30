@@ -20,13 +20,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $error = 'Por favor, preencha o Host, E-mail do remetente e Nome do remetente.';
     } else {
         try {
-            // Verifica se já existe registro
-            $stmtCount = $pdo->query("SELECT COUNT(*) FROM config_smtp");
-            if ($stmtCount->fetchColumn() > 0) {
-                $stmt = $pdo->prepare("UPDATE config_smtp SET host = ?, port = ?, username = ?, password = ?, encryption = ?, from_email = ?, from_name = ? WHERE id = 1");
-                $stmt->execute([$host, $port, $username, $password, $encryption, $from_email, $from_name]);
+            // Atualizar o mesmo registro utilizado pelo envio e exibido na tela.
+            $existingId = $pdo->query("SELECT id FROM config_smtp ORDER BY id ASC LIMIT 1")->fetchColumn();
+            if ($existingId !== false) {
+                $stmt = $pdo->prepare("UPDATE config_smtp SET host = ?, port = ?, username = ?, password = ?, encryption = ?, from_email = ?, from_name = ? WHERE id = ?");
+                $stmt->execute([$host, $port, $username, $password, $encryption, $from_email, $from_name, $existingId]);
             } else {
-                $stmt = $pdo->prepare("INSERT INTO config_smtp (id, host, port, username, password, encryption, from_email, from_name) VALUES (1, ?, ?, ?, ?, ?, ?, ?)");
+                $stmt = $pdo->prepare("INSERT INTO config_smtp (host, port, username, password, encryption, from_email, from_name) VALUES (?, ?, ?, ?, ?, ?, ?)");
                 $stmt->execute([$host, $port, $username, $password, $encryption, $from_email, $from_name]);
             }
             set_flash_message('success', 'Configurações de SMTP salvas com sucesso.');
@@ -53,10 +53,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         ";
         
         $diagnostic = null;
-        $sent = send_email($test_email, "Destinatário de Teste", $subject, $body, $diagnostic);
+        $sent = send_email($test_email, "Destinatário de Teste", $subject, $body, $diagnostic, true);
         
         if ($sent) {
-            $success = "E-mail de teste processado! Verifique a caixa de entrada de '{$test_email}'.";
+            $success = "O servidor SMTP aceitou o e-mail de teste para '{$test_email}'. Confira a caixa de entrada e o spam; a entrega final depende do provedor de e-mail.";
         } else {
             $error = 'O envio do e-mail de teste falhou.';
             if ($diagnostic) {
@@ -70,7 +70,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
 // Carregar Configurações SMTP Atuais
 try {
-    $smtp = $pdo->query("SELECT * FROM config_smtp LIMIT 1")->fetch();
+    $smtp = $pdo->query("SELECT * FROM config_smtp ORDER BY id ASC LIMIT 1")->fetch();
 } catch (PDOException $e) {
     $smtp = null;
 }
@@ -177,7 +177,7 @@ require_once __DIR__ . '/layout_header.php';
         <div class="lg:col-span-1 bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700/50 p-6 flex flex-col justify-between">
             <div>
                 <h2 class="text-base font-bold font-outfit text-slate-800 dark:text-white mb-2">Testar SMTP</h2>
-                <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">Insira um e-mail para validar as configurações ativas e testar o funcionamento.</p>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">Salve as configurações no formulário ao lado antes de testar. O teste usa somente os dados já salvos.</p>
                 
                 <form action="smtp-settings.php" method="POST" class="space-y-4">
                     <input type="hidden" name="action" value="test_email">
@@ -197,7 +197,7 @@ require_once __DIR__ . '/layout_header.php';
             </div>
             
             <div class="mt-6 border-t border-slate-100 dark:border-slate-700/50 pt-4 text-[10px] text-slate-400">
-                🛠️ Nota: Caso use o host de exemplo <code>smtp.example.com</code>, o sistema executará um envio simulado e exibirá os e-mails de recuperação na tela em modo depuração.
+                🛠️ Nota: O host de exemplo <code>smtp.example.com</code> é usado apenas para simulação em desenvolvimento. O teste acima exige um servidor SMTP real.
             </div>
         </div>
         

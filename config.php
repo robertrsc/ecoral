@@ -231,20 +231,27 @@ function format_date($date) {
 }
 
 // Função de envio de e-mail mock/real
-function send_email($toEmail, $toName, $subject, $body, &$diagnostic = null) {
+function send_email($toEmail, $toName, $subject, $body, &$diagnostic = null, $requireRealSmtp = false) {
     global $pdo;
     $diagnostic = null;
     
     // Carregar configurações SMTP do banco
     try {
-        $stmt = $pdo->query("SELECT * FROM config_smtp LIMIT 1");
+        $stmt = $pdo->query("SELECT * FROM config_smtp ORDER BY id ASC LIMIT 1");
         $smtp = $stmt->fetch();
     } catch (PDOException $e) {
         $smtp = null;
     }
+
+    $smtpConfigured = $smtp && !empty(trim($smtp['host'] ?? ''))
+        && strtolower(trim($smtp['host'])) !== 'smtp.example.com';
+    if (!$smtpConfigured && $requireRealSmtp) {
+        $diagnostic = 'Nenhum servidor SMTP real está configurado. Confira o campo Host e salve as configurações antes de testar.';
+        return false;
+    }
     
     // Com SMTP real configurado, nunca simular um envio bem-sucedido.
-    if ($smtp && $smtp['host'] !== 'smtp.example.com') {
+    if ($smtpConfigured) {
         try {
             $mailerDir = __DIR__ . '/lib/phpmailer/';
             foreach (['Exception.php', 'PHPMailer.php', 'SMTP.php'] as $mailerFile) {
