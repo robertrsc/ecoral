@@ -136,7 +136,7 @@ if (is_superadmin()) {
         die("Coral não encontrado.");
     }
     
-    if (is_admin_user() && !$isMemberDashboard) {
+    if (is_admin_user() && (!$isMemberDashboard || $showMemberManagement)) {
         // Administradores do coral (Administrador e Financeiro)
         // Contador de cantores do coral
         $stmtCantores = $pdo->prepare("SELECT COUNT(*) FROM users WHERE choir_id = ? AND role = 'membro'");
@@ -150,6 +150,13 @@ if (is_superadmin()) {
                                         WHERE u.choir_id = ? AND mb.status = 'open'");
         $stmtCobrancas->execute([$choir_id]);
         $openBillings = $stmtCobrancas->fetchColumn() ?? 0.00;
+
+        // Valores já pagos nas cobranças do coral, inclusive pagamentos parciais.
+        $stmtRecebidas = $pdo->prepare("SELECT SUM(mb.paid_amount) FROM member_billing mb
+                                        JOIN users u ON mb.member_id = u.id
+                                        WHERE u.choir_id = ?");
+        $stmtRecebidas->execute([$choir_id]);
+        $receivedBillings = $stmtRecebidas->fetchColumn() ?? 0.00;
         
         // Comprovantes pendentes de validação
         $stmtComprovantes = $pdo->prepare("SELECT COUNT(*) FROM receipts r 
@@ -350,7 +357,7 @@ if (is_superadmin()) {
 <!-- ==============================================
      2. DASHBOARD DO ADMINISTRADOR / FINANCEIRO / COLABORADOR
      ============================================== -->
-<?php elseif ($showMemberManagement): ?>
+<?php elseif ($showMemberManagement && !has_permission('manage_financial')): ?>
     <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
             <h1 class="text-2xl font-bold font-outfit text-slate-900 dark:text-white">Funções administrativas</h1>
@@ -390,10 +397,19 @@ if (is_superadmin()) {
         <?php endif; ?>
     </div>
 
-<?php elseif (!$isMemberDashboard && (is_admin_user() || $user['role'] === 'colaborador')): ?>
+<?php elseif (($showMemberManagement && has_permission('manage_financial')) || (!$isMemberDashboard && (is_admin_user() || $user['role'] === 'colaborador'))): ?>
+    <?php if ($isMemberDashboard): ?>
+    <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+            <h1 class="text-2xl font-bold font-outfit text-slate-900 dark:text-white">Painel financeiro</h1>
+            <p class="text-sm text-slate-500 dark:text-slate-400">Resumo financeiro do coral <?= htmlspecialchars($choir['name']) ?>.</p>
+        </div>
+        <a href="dashboard.php" class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">← Voltar ao painel de membro</a>
+    </div>
+    <?php endif; ?>
     
     <!-- Cards de Estatísticas -->
-    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
         <!-- Cantores -->
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-700/50">
             <p class="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Total de Cantores</p>
@@ -407,8 +423,13 @@ if (is_superadmin()) {
             <h3 class="text-2xl font-bold font-outfit text-slate-800 dark:text-white mt-1"><?= format_currency($openBillings) ?></h3>
         </div>
 
+        <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-700/50">
+            <p class="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Recebido em Cobranças</p>
+            <h3 class="text-2xl font-bold font-outfit text-emerald-500 mt-1"><?= format_currency($receivedBillings) ?></h3>
+        </div>
+
         <!-- Comprovantes pendentes -->
-        <a href="payments.php" class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-700/50 block hover:border-coral-500 transition-colors">
+        <a href="<?= $isMemberDashboard ? 'payments.php?view=admin' : 'payments.php' ?>" class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-700/50 block hover:border-coral-500 transition-colors">
             <p class="text-[10px] text-slate-400 font-semibold uppercase tracking-wider flex items-center gap-1.5">
                 Comprovantes Pendentes
                 <?php if ($pendingReceipts > 0): ?>
@@ -477,7 +498,7 @@ if (is_superadmin()) {
                     <a href="billing.php" class="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-teal-500 hover:text-white dark:bg-slate-900 dark:hover:bg-teal-600 transition-all font-medium text-sm">
                         <span>💰</span> Criar Itens de Cobrança
                     </a>
-                    <a href="payments.php" class="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-purple-500 hover:text-white dark:bg-slate-900 dark:hover:bg-purple-600 transition-all font-medium text-sm">
+                    <a href="<?= $isMemberDashboard ? 'payments.php?view=admin' : 'payments.php' ?>" class="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-purple-500 hover:text-white dark:bg-slate-900 dark:hover:bg-purple-600 transition-all font-medium text-sm">
                         <span>🧾</span> Comprovantes de Pagamento
                     </a>
                 <?php endif; ?>
@@ -488,7 +509,7 @@ if (is_superadmin()) {
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-700/50 md:col-span-2">
             <div class="flex justify-between items-center mb-4">
                 <h2 class="text-base font-bold font-outfit text-slate-800 dark:text-white">Últimos Encomendados / Comprovantes</h2>
-                <a href="payments.php" class="text-xs text-coral-500 font-semibold hover:underline">Ver Todos</a>
+                <a href="<?= $isMemberDashboard ? 'payments.php?view=admin' : 'payments.php' ?>" class="text-xs text-coral-500 font-semibold hover:underline">Ver Todos</a>
             </div>
             
             <?php if (empty($latestReceipts)): ?>
