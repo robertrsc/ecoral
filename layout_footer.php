@@ -61,5 +61,21 @@
             }
         });
     </script>
+    <?php
+    // O código informado pelo administrador é executado somente nas páginas do seu coral.
+    $webbotUser = get_logged_user();
+    if ($webbotUser && (int)($webbotUser['choir_id'] ?? 0) > 0) {
+        try {
+            $stmtWebbot = $pdo->prepare('SELECT snippet FROM choir_webbot_settings WHERE choir_id = ?');
+            $stmtWebbot->execute([(int)$webbotUser['choir_id']]);
+            $webbotSnippet = $stmtWebbot->fetchColumn();
+            if (is_string($webbotSnippet) && trim($webbotSnippet) !== '') {
+                echo $webbotSnippet, "\n";
+            }
+        } catch (PDOException $e) {
+            // A instalação continua funcionando antes da sincronização da nova tabela.
+        }
+    }
+    ?>
 </body>
 </html>

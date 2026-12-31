@@ -56,6 +56,15 @@ function get_db_schema() {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ",
 
+        "choir_webbot_settings" => "
+            CREATE TABLE IF NOT EXISTS `choir_webbot_settings` (
+                `choir_id` INT NOT NULL PRIMARY KEY,
+                `snippet` TEXT NOT NULL,
+                `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                CONSTRAINT `fk_choir_webbot_choir` FOREIGN KEY (`choir_id`) REFERENCES `choirs` (`id`) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ",
+
         "plan_invoices" => "
             CREATE TABLE IF NOT EXISTS `plan_invoices` (
                 `id` INT AUTO_INCREMENT PRIMARY KEY,

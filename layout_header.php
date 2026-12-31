@@ -63,6 +63,7 @@ if ($loggedUser) {
         }
         if ($loggedUser['role'] === 'administrador') {
             $managementLinks[] = ['href' => 'whatsapp-settings.php', 'label' => 'WhatsApp do coral'];
+            $managementLinks[] = ['href' => 'webbot-settings.php', 'label' => 'Webbot de suporte'];
         }
         if ($managementLinks) {
             $desktopNavGroups[] = ['label' => 'Gestão', 'links' => $managementLinks];
@@ -454,6 +455,7 @@ if ($loggedUser) {
                             <?php endif; ?>
                             <?php if ($loggedUser['role'] === 'administrador'): ?>
                                 <a href="whatsapp-settings.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">WhatsApp do coral</a>
+                                <a href="webbot-settings.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Webbot de suporte</a>
                             <?php endif; ?>
                             
                             <?php if (has_permission('manage_financial')): ?>
