@@ -19,6 +19,20 @@ $edit_id = intval($_GET['id'] ?? 0);
 if (empty($_SESSION['members_bulk_csrf'])) {
     $_SESSION['members_bulk_csrf'] = bin2hex(random_bytes(16));
 }
+if (empty($_SESSION['members_approval_csrf'])) {
+    $_SESSION['members_approval_csrf'] = bin2hex(random_bytes(16));
+}
+
+function member_approval_channel_valid($channel) {
+    return in_array($channel, ['email', 'whatsapp', 'both'], true);
+}
+
+function member_approval_whatsapp_available(PDO $pdo, $choirId, $phone) {
+    if (!whatsapp_format_number($phone)) return false;
+    $stmt = $pdo->prepare("SELECT 1 FROM choir_whatsapp_settings WHERE choir_id = ? AND endpoint_url <> '' AND api_key <> '' LIMIT 1");
+    $stmt->execute([$choirId]);
+    return (bool)$stmt->fetchColumn();
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'bulk_delete') {
     $rawIds = $_POST['member_ids'] ?? [];
@@ -109,15 +123,17 @@ function notify_member_registration_approved(PDO $pdo, $memberId) {
     }
 }
 
-function send_member_approval_notifications(PDO $pdo, $memberId) {
-    $emailSent = notify_member_registration_approved($pdo, $memberId);
-    $whatsappSent = notify_member_approval_whatsapp($pdo, $memberId);
+function send_member_approval_notifications(PDO $pdo, $memberId, $channel) {
     $sent = [];
     $failed = [];
-    if ($emailSent) $sent[] = 'e-mail';
-    else $failed[] = 'e-mail';
-    if ($whatsappSent === true) $sent[] = 'WhatsApp';
-    elseif ($whatsappSent === false) $failed[] = 'WhatsApp';
+    if ($channel === 'email' || $channel === 'both') {
+        if (notify_member_registration_approved($pdo, $memberId)) $sent[] = 'e-mail';
+        else $failed[] = 'e-mail';
+    }
+    if ($channel === 'whatsapp' || $channel === 'both') {
+        if (notify_member_approval_whatsapp($pdo, $memberId) === true) $sent[] = 'WhatsApp';
+        else $failed[] = 'WhatsApp';
+    }
 
     $message = 'Membro aprovado.';
     if ($sent) $message .= ' Aviso enviado por ' . implode(' e ', $sent) . '.';
@@ -316,6 +332,12 @@ if ($action === 'download_template') {
 // AÇÃO: IMPORTAR MEMBROS EM LOTE (POST)
 // ----------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'import') {
+    $importChannel = (string)($_POST['notification_channel'] ?? '');
+    if (!hash_equals($_SESSION['members_approval_csrf'], (string)($_POST['approval_csrf'] ?? '')) || !member_approval_channel_valid($importChannel)) {
+        set_flash_message('error', 'Escolha como avisar os membros aprovados e tente importar novamente.');
+        header('Location: members.php');
+        exit;
+    }
     if (!isset($_FILES['import_file']) || $_FILES['import_file']['error'] !== UPLOAD_ERR_OK) {
         set_flash_message('error', 'Por favor, selecione um arquivo válido para importação.');
         header("Location: members.php");
@@ -579,7 +601,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'import') {
                 }
 
                 if ($existing['status'] === 'pending' && $status === 'active') {
-                    $notification = send_member_approval_notifications($pdo, $member_id);
+                    $notification = send_member_approval_notifications($pdo, $member_id, $importChannel);
                     if ($notification['type'] === 'warning') {
                         $errors[] = "Linha $rowNumber: " . $notification['message'];
                     }
@@ -806,6 +828,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['new', 'edit'], 
                     $stmtOld->execute([$edit_id]);
                     $old_member = $stmtOld->fetch();
                     if (!$old_member) throw new Exception('Membro não encontrado.');
+                    $approvalChannel = (string)($_POST['notification_channel'] ?? '');
+                    if ($old_member['status'] === 'pending' && $status === 'active') {
+                        if (!hash_equals($_SESSION['members_approval_csrf'], (string)($_POST['approval_csrf'] ?? '')) || !member_approval_channel_valid($approvalChannel)) {
+                            throw new Exception('Confirme a aprovação e escolha como avisar o membro.');
+                        }
+                        if (($approvalChannel === 'whatsapp' || $approvalChannel === 'both') && !member_approval_whatsapp_available($pdo, $choir_id, $phone)) {
+                            throw new Exception('WhatsApp indisponível: confira o telefone do membro e a configuração da API do coral.');
+                        }
+                    }
                     if ((int)$old_member['choir_id'] !== $choir_id) {
                         $pdo->beginTransaction();
                         assert_member_capacity($pdo, $choir_id);
@@ -829,7 +860,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['new', 'edit'], 
                         sync_recurring_billings($pdo, $choir_id, $edit_id);
                     }
                     if ($old_member['status'] === 'pending' && $status === 'active') {
-                        $notification = send_member_approval_notifications($pdo, $edit_id);
+                        $notification = send_member_approval_notifications($pdo, $edit_id, $approvalChannel);
                         set_flash_message($notification['type'], $notification['message']);
                     } else {
                         set_flash_message('success', "Membro '$name' atualizado com sucesso.");
@@ -846,10 +877,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['new', 'edit'], 
 }
 
 // Ações rápidas (Aprovar / Excluir)
-if ($action === 'approve' && $edit_id > 0) {
+if ($action === 'approve') {
     try {
-        $stmtMember = $pdo->prepare("SELECT choir_id, status FROM users WHERE id = ? AND role = 'membro'");
-        $stmtMember->execute([$edit_id]);
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') throw new Exception('Confirme a aprovação pela lista de membros.');
+        if (!hash_equals($_SESSION['members_approval_csrf'], (string)($_POST['approval_csrf'] ?? ''))) throw new Exception('Sessão expirada. Atualize a página e tente novamente.');
+        $approvalChannel = (string)($_POST['notification_channel'] ?? '');
+        if (!member_approval_channel_valid($approvalChannel)) throw new Exception('Selecione como deseja avisar o membro.');
+        $approveId = filter_var($_POST['member_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$approveId) throw new Exception('Membro inválido.');
+        $stmtMember = $pdo->prepare("SELECT choir_id, status, phone, email FROM users WHERE id = ? AND role = 'membro'");
+        $stmtMember->execute([$approveId]);
         $member = $stmtMember->fetch();
         if (!$member) {
             set_flash_message('error', 'Membro não encontrado.');
@@ -858,18 +895,21 @@ if ($action === 'approve' && $edit_id > 0) {
         } elseif ($member['status'] !== 'pending') {
             set_flash_message('info', 'Este membro já foi aprovado.');
         } else {
+            if (($approvalChannel === 'whatsapp' || $approvalChannel === 'both') && !member_approval_whatsapp_available($pdo, $member['choir_id'], $member['phone'])) {
+                throw new Exception('WhatsApp indisponível: confira o telefone do membro e a configuração da API do coral.');
+            }
             $stmt = $pdo->prepare("UPDATE users SET status = 'active' WHERE id = ? AND role = 'membro' AND status = 'pending'");
-            $stmt->execute([$edit_id]);
+            $stmt->execute([$approveId]);
             if ($stmt->rowCount() > 0) {
-                sync_recurring_billings($pdo, $member['choir_id'], $edit_id);
-                $notification = send_member_approval_notifications($pdo, $edit_id);
+                sync_recurring_billings($pdo, $member['choir_id'], $approveId);
+                $notification = send_member_approval_notifications($pdo, $approveId, $approvalChannel);
                 set_flash_message($notification['type'], $notification['message']);
             } else {
                 set_flash_message('info', 'Este membro já foi aprovado.');
             }
         }
-    } catch (PDOException $e) {
-        set_flash_message('error', 'Erro ao aprovar membro: ' . $e->getMessage());
+    } catch (Throwable $e) {
+        set_flash_message('error', $e instanceof PDOException ? 'Erro ao aprovar membro: ' . $e->getMessage() : $e->getMessage());
     }
     header("Location: members.php");
     exit;
@@ -979,6 +1019,8 @@ if ($action === 'list') {
         $error = 'Erro ao buscar membros: ' . $e->getMessage();
     }
 }
+
+$whatsappReadyChoirs = $pdo->query("SELECT choir_id FROM choir_whatsapp_settings WHERE endpoint_url <> '' AND api_key <> ''")->fetchAll(PDO::FETCH_COLUMN);
 
 require_once __DIR__ . '/layout_header.php';
 ?>
@@ -1142,7 +1184,9 @@ require_once __DIR__ . '/layout_header.php';
             <?= $action === 'edit' ? 'Editar Cadastro de Cantor' : 'Cadastrar Novo Cantor' ?>
         </h2>
         
-        <form action="members.php?action=<?= $action ?><?= $action === 'edit' ? '&id=' . $edit_id : '' ?>" method="POST" class="space-y-4">
+        <form id="member_form" action="members.php?action=<?= $action ?><?= $action === 'edit' ? '&id=' . $edit_id : '' ?>" method="POST" class="space-y-4" data-pending="<?= $action === 'edit' && ($member_data['status'] ?? '') === 'pending' ? '1' : '0' ?>">
+            <input type="hidden" name="approval_csrf" value="<?= htmlspecialchars($_SESSION['members_approval_csrf']) ?>">
+            <input type="hidden" name="notification_channel" id="member_notification_channel" value="">
             
             <?php if (is_superadmin()): ?>
                 <div>
@@ -1545,7 +1589,7 @@ require_once __DIR__ . '/layout_header.php';
                                             <a href="impersonate.php?action=start&id=<?= $m['id'] ?>" class="text-indigo-500 hover:text-indigo-600 font-bold">Usar como</a>
                                         <?php endif; ?>
                                         <?php if ($m['status'] === 'pending'): ?>
-                                            <a href="members.php?action=approve&id=<?= $m['id'] ?>" class="text-green-500 hover:text-green-600 font-bold">Aprovar</a>
+                                            <button type="button" onclick="openApprovalModal(this)" data-member-id="<?= (int)$m['id'] ?>" data-member-name="<?= htmlspecialchars($m['name'], ENT_QUOTES, 'UTF-8') ?>" data-member-email="<?= htmlspecialchars($m['email'], ENT_QUOTES, 'UTF-8') ?>" data-member-phone="<?= htmlspecialchars($m['phone'] ?? '', ENT_QUOTES, 'UTF-8') ?>" data-choir-id="<?= (int)$m['choir_id'] ?>" class="text-green-500 hover:text-green-600 font-bold">Aprovar</button>
                                         <?php endif; ?>
                                         <a href="members.php?action=edit&id=<?= $m['id'] ?>" class="text-coral-500 hover:text-coral-600 font-bold">Editar</a>
                                         <a href="members.php?action=delete&id=<?= $m['id'] ?>" onclick="return confirm('Deseja realmente excluir este cantor? Todas as suas cobranças e histórico serão apagados permanentemente.')" class="text-red-500 hover:text-red-600 font-bold">Excluir</a>
@@ -1726,6 +1770,37 @@ function showCopiedState(element) {
 }
 </script>
 
+<div id="approval-modal" class="fixed inset-0 z-[60] hidden overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="approval-modal-title">
+    <div class="min-h-screen flex items-center justify-center p-4">
+        <div class="fixed inset-0 bg-slate-900/75 backdrop-blur-sm" onclick="closeApprovalModal()"></div>
+        <div class="relative w-full max-w-md rounded-2xl bg-white dark:bg-slate-800 shadow-2xl border border-slate-100 dark:border-slate-700 p-6">
+            <h2 id="approval-modal-title" class="text-lg font-bold font-outfit text-slate-900 dark:text-white">Aprovar cadastro</h2>
+            <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Ativar <strong id="approval-member-name"></strong> e avisar pelo canal escolhido:</p>
+            <form id="approval_form" action="members.php?action=approve" method="POST" class="mt-5 space-y-3">
+                <input type="hidden" name="approval_csrf" value="<?= htmlspecialchars($_SESSION['members_approval_csrf']) ?>">
+                <input type="hidden" name="member_id" id="approval_member_id">
+                <label class="flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 p-3 cursor-pointer text-sm text-slate-700 dark:text-slate-200">
+                    <input type="radio" name="notification_channel" value="email" checked class="text-coral-500">
+                    E-mail <span id="approval-email" class="ml-auto text-xs text-slate-400 truncate max-w-[45%]"></span>
+                </label>
+                <label id="approval-whatsapp-option" class="flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 p-3 cursor-pointer text-sm text-slate-700 dark:text-slate-200">
+                    <input type="radio" name="notification_channel" value="whatsapp" class="text-coral-500">
+                    WhatsApp <span id="approval-phone" class="ml-auto text-xs text-slate-400"></span>
+                </label>
+                <label id="approval-both-option" class="flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 p-3 cursor-pointer text-sm text-slate-700 dark:text-slate-200">
+                    <input type="radio" name="notification_channel" value="both" class="text-coral-500">
+                    E-mail e WhatsApp
+                </label>
+                <p id="approval-whatsapp-help" class="hidden text-xs text-amber-700 dark:text-amber-300">Para usar WhatsApp, informe um telefone com DDD e configure a API no coral.</p>
+                <div class="flex justify-end gap-2 pt-3">
+                    <button type="button" onclick="closeApprovalModal()" class="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-sm text-slate-700 dark:text-slate-200">Cancelar</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white text-sm font-semibold">Aprovar e avisar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 <!-- ==============================================
      MODAL DE IMPORTAÇÃO EM LOTE VIA PLANILHA
      ============================================== -->
@@ -1750,6 +1825,7 @@ function showCopiedState(element) {
             </div>
 
             <form action="members.php?action=import" method="POST" enctype="multipart/form-data" class="p-6 space-y-5">
+                <input type="hidden" name="approval_csrf" value="<?= htmlspecialchars($_SESSION['members_approval_csrf']) ?>">
                 
                 <!-- Informações e Regras de Importação -->
                 <div class="p-3.5 bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 rounded-xl text-xs text-indigo-900 dark:text-indigo-200 space-y-2">
@@ -1777,6 +1853,15 @@ function showCopiedState(element) {
                         </select>
                     </div>
                 <?php endif; ?>
+
+                <div>
+                    <label for="import_notification_channel" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Avisar membros ativados pela importação</label>
+                    <select name="notification_channel" id="import_notification_channel" required class="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg dark:text-white">
+                        <option value="email">Por e-mail</option>
+                        <option value="whatsapp">Por WhatsApp</option>
+                        <option value="both">Por e-mail e WhatsApp</option>
+                    </select>
+                </div>
 
                 <!-- Upload Dropzone -->
                 <div>
@@ -1826,6 +1911,72 @@ function showCopiedState(element) {
 </div>
 
 <script>
+const approvalReadyChoirs = new Set(<?= json_encode(array_map('intval', $whatsappReadyChoirs)) ?>);
+let approvalEditForm = null;
+let approvalReturnFocus = null;
+
+function approvalPhoneValid(phone) {
+    let digits = String(phone || '').replace(/\D/g, '');
+    if (digits.length === 10 || digits.length === 11) digits = '55' + digits;
+    return /^55\d{10,11}$/.test(digits);
+}
+
+function openApprovalModal(source, editForm = null) {
+    const modal = document.getElementById('approval-modal');
+    const form = document.getElementById('approval_form');
+    if (!modal || !form) return;
+    approvalEditForm = editForm;
+    approvalReturnFocus = document.activeElement;
+    const data = source.dataset;
+    document.getElementById('approval_member_id').value = data.memberId || '';
+    document.getElementById('approval-member-name').textContent = data.memberName || 'este membro';
+    document.getElementById('approval-email').textContent = data.memberEmail || '';
+    document.getElementById('approval-phone').textContent = data.memberPhone || '';
+    const whatsappReady = approvalReadyChoirs.has(Number(data.choirId)) && approvalPhoneValid(data.memberPhone);
+    for (const value of ['whatsapp', 'both']) {
+        const radio = form.querySelector('input[value="' + value + '"]');
+        radio.disabled = !whatsappReady;
+        radio.closest('label').classList.toggle('opacity-50', !whatsappReady);
+        radio.closest('label').classList.toggle('cursor-not-allowed', !whatsappReady);
+    }
+    form.querySelector('input[value="email"]').checked = true;
+    document.getElementById('approval-whatsapp-help').classList.toggle('hidden', whatsappReady);
+    modal.classList.remove('hidden');
+    document.body.classList.add('overflow-hidden');
+    form.querySelector('input[value="email"]').focus();
+}
+
+function closeApprovalModal() {
+    document.getElementById('approval-modal').classList.add('hidden');
+    document.body.classList.remove('overflow-hidden');
+    approvalEditForm = null;
+    if (approvalReturnFocus) approvalReturnFocus.focus();
+}
+
+document.getElementById('approval_form')?.addEventListener('submit', function(event) {
+    if (!approvalEditForm) return;
+    event.preventDefault();
+    approvalEditForm.querySelector('#member_notification_channel').value = this.querySelector('input[name="notification_channel"]:checked').value;
+    approvalEditForm.submit();
+});
+
+document.getElementById('member_form')?.addEventListener('submit', function(event) {
+    if (this.dataset.pending !== '1' || this.querySelector('#status').value !== 'active') return;
+    event.preventDefault();
+    const choirSelect = this.querySelector('#choir_id');
+    openApprovalModal({dataset: {
+        memberId: <?= (int)$edit_id ?>,
+        memberName: this.querySelector('#name').value,
+        memberEmail: this.querySelector('#email').value,
+        memberPhone: this.querySelector('#phone').value,
+        choirId: choirSelect ? choirSelect.value : <?= (int)($member_data['choir_id'] ?? 0) ?>
+    }}, this);
+});
+
+document.addEventListener('keydown', function(event) {
+    if (event.key === 'Escape' && !document.getElementById('approval-modal').classList.contains('hidden')) closeApprovalModal();
+});
+
 function openImportModal() {
     const modal = document.getElementById('import-modal');
     if (modal) modal.classList.remove('hidden');
