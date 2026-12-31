@@ -55,6 +55,9 @@ if ($loggedUser) {
         if (has_permission('manage_users')) {
             $managementLinks[] = ['href' => 'members.php', 'label' => 'Membros'];
         }
+        if ($loggedUser['role'] === 'administrador') {
+            $managementLinks[] = ['href' => 'whatsapp-settings.php', 'label' => 'WhatsApp do coral'];
+        }
         if ($managementLinks) {
             $desktopNavGroups[] = ['label' => 'Gestão', 'links' => $managementLinks];
         }
@@ -439,6 +442,9 @@ if ($loggedUser) {
                             
                             <?php if (has_permission('manage_users')): ?>
                                 <a href="members.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Membros</a>
+                            <?php endif; ?>
+                            <?php if ($loggedUser['role'] === 'administrador'): ?>
+                                <a href="whatsapp-settings.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">WhatsApp do coral</a>
                             <?php endif; ?>
                             
                             <?php if (has_permission('manage_financial')): ?>

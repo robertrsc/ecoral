@@ -45,6 +45,17 @@ function get_db_schema() {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ",
 
+        "choir_whatsapp_settings" => "
+            CREATE TABLE IF NOT EXISTS `choir_whatsapp_settings` (
+                `choir_id` INT NOT NULL PRIMARY KEY,
+                `endpoint_url` VARCHAR(500) NOT NULL,
+                `api_key` TEXT NOT NULL,
+                `approval_message` TEXT NOT NULL,
+                `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                CONSTRAINT `fk_choir_whatsapp_choir` FOREIGN KEY (`choir_id`) REFERENCES `choirs` (`id`) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ",
+
         "plan_invoices" => "
             CREATE TABLE IF NOT EXISTS `plan_invoices` (
                 `id` INT AUTO_INCREMENT PRIMARY KEY,

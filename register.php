@@ -251,6 +251,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <input type="text" name="phone" id="phone" value="<?= htmlspecialchars($_POST['phone'] ?? '') ?>"
                                    class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-coral-500 dark:text-white transition-all"
                                    placeholder="(11) 99999-9999">
+                            <p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Informe o DDD para receber avisos pelo WhatsApp, se o coral oferecer esse serviço.</p>
                         </div>
                     </div>
 

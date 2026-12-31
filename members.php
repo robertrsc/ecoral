@@ -1,6 +1,7 @@
 <?php
 // members.php
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/whatsapp_notifications.php';
 
 // Apenas superadmin ou quem possui permissão de gerenciar usuários/membros
 require_login();
@@ -31,13 +32,7 @@ function notify_member_registration_approved(PDO $pdo, $memberId) {
         return false;
     }
 
-    $publicPath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/www/ecoral/members.php')), '/');
-    if ($publicPath === '.') $publicPath = '';
-    $loginUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http')
-        . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $publicPath . '/login.php';
-    if (!empty($member['choir_code'])) {
-        $loginUrl .= '?code=' . rawurlencode($member['choir_code']);
-    }
+    $loginUrl = whatsapp_public_login_url($member['choir_code']);
 
     $name = htmlspecialchars($member['name'], ENT_QUOTES, 'UTF-8');
     $choirName = htmlspecialchars($member['choir_name'], ENT_QUOTES, 'UTF-8');
@@ -61,6 +56,22 @@ function notify_member_registration_approved(PDO $pdo, $memberId) {
         error_log('Falha ao notificar aprovação do membro ' . $memberId . ': ' . $e->getMessage());
         return false;
     }
+}
+
+function send_member_approval_notifications(PDO $pdo, $memberId) {
+    $emailSent = notify_member_registration_approved($pdo, $memberId);
+    $whatsappSent = notify_member_approval_whatsapp($pdo, $memberId);
+    $sent = [];
+    $failed = [];
+    if ($emailSent) $sent[] = 'e-mail';
+    else $failed[] = 'e-mail';
+    if ($whatsappSent === true) $sent[] = 'WhatsApp';
+    elseif ($whatsappSent === false) $failed[] = 'WhatsApp';
+
+    $message = 'Membro aprovado.';
+    if ($sent) $message .= ' Aviso enviado por ' . implode(' e ', $sent) . '.';
+    if ($failed) $message .= ' Falha no envio por ' . implode(' e ', $failed) . '. Verifique o telefone, e-mail e as configurações de envio.';
+    return ['type' => $failed ? 'warning' : 'success', 'message' => $message];
 }
 
 // Helper de normalização de cabeçalhos de planilha
@@ -516,9 +527,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'import') {
                     sync_recurring_billings($pdo, $choir_id, $member_id);
                 }
 
-                if ($existing['status'] === 'pending' && $status === 'active'
-                    && !notify_member_registration_approved($pdo, $member_id)) {
-                    $errors[] = "Linha $rowNumber: Membro aprovado, mas o e-mail de confirmação não foi enviado. Verifique o endereço de e-mail e o SMTP.";
+                if ($existing['status'] === 'pending' && $status === 'active') {
+                    $notification = send_member_approval_notifications($pdo, $member_id);
+                    if ($notification['type'] === 'warning') {
+                        $errors[] = "Linha $rowNumber: " . $notification['message'];
+                    }
                 }
 
                 $updated_count++;
@@ -765,10 +778,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         sync_recurring_billings($pdo, $choir_id, $edit_id);
                     }
                     if ($old_member['status'] === 'pending' && $status === 'active') {
-                        $emailSent = notify_member_registration_approved($pdo, $edit_id);
-                        set_flash_message($emailSent ? 'success' : 'warning', $emailSent
-                            ? "Membro '$name' aprovado e notificado por e-mail."
-                            : "Membro '$name' aprovado, mas o e-mail de confirmação não foi enviado. Verifique o endereço de e-mail e o SMTP.");
+                        $notification = send_member_approval_notifications($pdo, $edit_id);
+                        set_flash_message($notification['type'], $notification['message']);
                     } else {
                         set_flash_message('success', "Membro '$name' atualizado com sucesso.");
                     }
@@ -800,10 +811,8 @@ if ($action === 'approve' && $edit_id > 0) {
             $stmt->execute([$edit_id]);
             if ($stmt->rowCount() > 0) {
                 sync_recurring_billings($pdo, $member['choir_id'], $edit_id);
-                $emailSent = notify_member_registration_approved($pdo, $edit_id);
-                set_flash_message($emailSent ? 'success' : 'warning', $emailSent
-                    ? 'Membro aprovado e notificado por e-mail.'
-                    : 'Membro aprovado, mas o e-mail de confirmação não foi enviado. Verifique o endereço de e-mail e o SMTP.');
+                $notification = send_member_approval_notifications($pdo, $edit_id);
+                set_flash_message($notification['type'], $notification['message']);
             } else {
                 set_flash_message('info', 'Este membro já foi aprovado.');
             }

@@ -409,6 +409,12 @@ if (is_superadmin()) {
                     </a>
                 <?php endif; ?>
 
+                <?php if ($user['role'] === 'administrador'): ?>
+                    <a href="whatsapp-settings.php" class="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-green-600 hover:text-white dark:bg-slate-900 dark:hover:bg-green-600 transition-all font-medium text-sm">
+                        <span>💬</span> Configurar WhatsApp do Coral
+                    </a>
+                <?php endif; ?>
+
                 <?php if (has_permission('manage_schedule')): ?>
                     <a href="schedule.php" class="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-sky-500 hover:text-white dark:bg-slate-900 dark:hover:bg-sky-600 transition-all font-medium text-sm">
                         <span>📅</span> Administrar Agenda / Eventos
