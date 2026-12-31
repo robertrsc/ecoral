@@ -345,14 +345,14 @@ require_once __DIR__ . '/layout_header.php';
                             <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300">Login</label>
                             <div class="mt-1 flex gap-2">
                                 <input readonly value="<?= htmlspecialchars($loginLink, ENT_QUOTES) ?>" class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white">
-                                <button type="button" onclick="copyToClipboard(<?= json_encode($loginLink, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, this)" class="rounded-lg border border-coral-500 px-3 py-2 text-xs font-semibold text-coral-600">Copiar</button>
+                                <button type="button" data-copy-url="<?= htmlspecialchars($loginLink, ENT_QUOTES) ?>" onclick="copyToClipboard(this.dataset.copyUrl, this)" class="rounded-lg border border-coral-500 px-3 py-2 text-xs font-semibold text-coral-600">Copiar</button>
                             </div>
                         </div>
                         <div>
                             <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300">Cadastro de novo membro</label>
                             <div class="mt-1 flex gap-2">
                                 <input readonly value="<?= htmlspecialchars($registerLink, ENT_QUOTES) ?>" class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white">
-                                <button type="button" onclick="copyToClipboard(<?= json_encode($registerLink, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, this)" class="rounded-lg border border-coral-500 px-3 py-2 text-xs font-semibold text-coral-600">Copiar</button>
+                                <button type="button" data-copy-url="<?= htmlspecialchars($registerLink, ENT_QUOTES) ?>" onclick="copyToClipboard(this.dataset.copyUrl, this)" class="rounded-lg border border-coral-500 px-3 py-2 text-xs font-semibold text-coral-600">Copiar</button>
                             </div>
                         </div>
                     </div>
@@ -411,12 +411,12 @@ require_once __DIR__ . '/layout_header.php';
                                         </div>
                                         <?php if (!empty($c['code'])): ?>
                                             <div class="flex gap-2 mt-1 text-[10px] text-slate-400 font-normal">
-                                                <button onclick="copyToClipboard(<?= json_encode($linkBase . 'login.php?' . rawurlencode($c['code']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, this)"
+                                                <button type="button" data-copy-url="<?= htmlspecialchars($linkBase . 'login.php?' . rawurlencode($c['code']), ENT_QUOTES) ?>" onclick="copyToClipboard(this.dataset.copyUrl, this)"
                                                         class="hover:text-coral-500 font-semibold underline focus:outline-none">
                                                     Copiar Link Login
                                                 </button>
                                                 <span>•</span>
-                                                <button onclick="copyToClipboard(<?= json_encode($linkBase . 'register.php?code=' . rawurlencode($c['code']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, this)"
+                                                <button type="button" data-copy-url="<?= htmlspecialchars($linkBase . 'register.php?code=' . rawurlencode($c['code']), ENT_QUOTES) ?>" onclick="copyToClipboard(this.dataset.copyUrl, this)"
                                                         class="hover:text-coral-500 font-semibold underline focus:outline-none">
                                                     Copiar Link Cadastro
                                                 </button>
