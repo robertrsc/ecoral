@@ -48,10 +48,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $email = trim($_POST['email'] ?? '');
     $phone = trim($_POST['phone'] ?? '');
     $voice_type = trim($_POST['voice_type'] ?? '');
-    $username = trim($_POST['username'] ?? '');
+    $username = $email;
     $password = $_POST['password'] ?? '';
     
-    if (empty($choir_id) || empty($name) || empty($email) || empty($username) || empty($password)) {
+    if (empty($choir_id) || empty($name) || empty($email) || empty($password)) {
         $error = 'Por favor, preencha todos os campos obrigatórios (*).';
     } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $error = 'Por favor, informe um e-mail válido.';
@@ -60,7 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt = $pdo->prepare("SELECT id FROM users WHERE email = ? OR username = ? LIMIT 1");
         $stmt->execute([$email, $username]);
         if ($stmt->fetch()) {
-            $error = 'O e-mail ou nome de usuário já está cadastrado no sistema.';
+            $error = 'Este e-mail já está em uso como e-mail ou nome de usuário.';
         } else {
             // Cadastrar membro
             try {
@@ -258,19 +258,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label for="username" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Nome de Usuário *</label>
-                            <input type="text" name="username" id="username" value="<?= htmlspecialchars($_POST['username'] ?? '') ?>" required
-                                   class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-coral-500 dark:text-white transition-all"
-                                   placeholder="robertosilva">
-                        </div>
-
-                        <div>
                             <label for="password" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Senha de Acesso *</label>
                             <input type="password" name="password" id="password" required
                                    class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-coral-500 dark:text-white transition-all"
                                    placeholder="Senha segura">
                         </div>
                     </div>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">Seu endereço de e-mail será também seu nome de usuário para entrar.</p>
                     
                     <button type="submit" 
                             class="w-full py-2.5 px-4 bg-coral-500 hover:bg-coral-600 text-white font-semibold rounded-lg shadow-md focus:outline-none focus:ring-2 focus:ring-coral-400 focus:ring-offset-2 transition-all text-sm mt-6">

@@ -433,6 +433,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'import') {
             if (empty($name)) $name = $existing['name'];
             if (empty($email)) $email = $existing['email'];
             if (empty($username)) $username = $existing['username'];
+            if ($username !== $existing['username'] && !can_change_username($loggedUser, $existing['choir_id'])) {
+                $errors[] = "Linha $rowNumber: Apenas o administrador do coral pode alterar o nome de usuário.";
+                continue;
+            }
 
             $stmtDup = $pdo->prepare("SELECT id FROM users WHERE (email = ? OR username = ?) AND id != ? LIMIT 1");
             $stmtDup->execute([$email, $username, $member_id]);
@@ -626,8 +630,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $choir_id = $loggedUser['choir_id'];
     }
+
+    if ($action === 'edit' && $edit_id > 0) {
+        $stmtExisting = $pdo->prepare("SELECT choir_id, username FROM users WHERE id = ? AND role = 'membro'");
+        $stmtExisting->execute([$edit_id]);
+        $existingMember = $stmtExisting->fetch();
+        if (!$existingMember) {
+            $error = 'Membro não encontrado.';
+        } elseif ($username !== $existingMember['username'] && !can_change_username($loggedUser, $existingMember['choir_id'])) {
+            $error = 'Apenas o administrador do coral pode alterar o nome de usuário.';
+        }
+    }
     
-    if (empty($name) || empty($email) || empty($username) || empty($choir_id)) {
+    if ($error) {
+        // A alteração não autorizada impede o salvamento dos demais campos.
+    } elseif (empty($name) || empty($email) || empty($username) || empty($choir_id)) {
         $error = 'Por favor, preencha todos os campos obrigatórios (*).';
     } else {
         // Verificar duplicados
@@ -1150,9 +1167,10 @@ require_once __DIR__ . '/layout_header.php';
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-slate-100 dark:border-slate-700/50">
                 <div>
                     <label for="username" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Nome de Usuário *</label>
-                    <input type="text" name="username" id="username" required value="<?= htmlspecialchars($member_data['username'] ?? '') ?>"
+                    <input type="text" name="username" id="username" required value="<?= htmlspecialchars($member_data['username'] ?? '') ?>" <?= $action === 'edit' && !can_change_username($loggedUser, $member_data['choir_id'] ?? null) ? 'readonly' : '' ?>
                            class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-coral-500 dark:text-white transition-all"
                            placeholder="robertosilva">
+                    <?php if ($action === 'edit' && !can_change_username($loggedUser, $member_data['choir_id'] ?? null)): ?><span class="mt-1 block text-[10px] text-slate-500">Só o administrador deste coral pode alterar o nome de usuário.</span><?php endif; ?>
                 </div>
                 <div>
                     <label for="password" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">

@@ -209,6 +209,13 @@ function is_superadmin($user = null) {
     return $user['role'] === 'superadmin';
 }
 
+// Apenas o administrador do próprio coral pode alterar um nome de usuário existente.
+function can_change_username($actor, $choirId) {
+    return $actor && $actor['role'] === 'administrador'
+        && (int)$choirId > 0
+        && (int)$actor['choir_id'] === (int)$choirId;
+}
+
 // Retorna se há uma personificação ativa na sessão
 function is_impersonating() {
     return isset($_SESSION['original_user_id']);

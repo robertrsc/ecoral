@@ -92,9 +92,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'new' && $promote_member_id > 0) {
         $edit_id = $promote_member_id;
     }
+
+    if ($edit_id > 0) {
+        $stmtExisting = $pdo->prepare('SELECT choir_id, username FROM users WHERE id = ?');
+        $stmtExisting->execute([$edit_id]);
+        $existingUser = $stmtExisting->fetch();
+        if (!$existingUser) {
+            $error = 'Usuário não encontrado.';
+        } elseif ($username !== $existingUser['username'] && !can_change_username($loggedUser, $existingUser['choir_id'])) {
+            $error = 'Apenas o administrador do coral pode alterar o nome de usuário.';
+        }
+    }
     
     // Validações
-    if (empty($name) || empty($email) || empty($username) || empty($role)) {
+    if ($error) {
+        // A alteração não autorizada impede o salvamento dos demais campos.
+    } elseif (empty($name) || empty($email) || empty($username) || empty($role)) {
         $error = 'Por favor, preencha todos os campos obrigatórios (*).';
     } elseif (!in_array($role, ['administrador', 'financeiro', 'colaborador', 'superadmin'])) {
         $error = 'Nível de permissão inválido.';
@@ -528,9 +541,10 @@ require_once __DIR__ . '/layout_header.php';
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-slate-100 dark:border-slate-700/50">
                 <div>
                     <label for="username" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Nome de Usuário *</label>
-                    <input type="text" name="username" id="username" required value="<?= htmlspecialchars($user_data['username'] ?? '') ?>"
+                    <input type="text" name="username" id="username" required value="<?= htmlspecialchars($user_data['username'] ?? '') ?>" <?= $action === 'edit' && !can_change_username($loggedUser, $user_data['choir_id'] ?? null) ? 'readonly' : '' ?>
                            class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-coral-500 dark:text-white transition-all"
                            placeholder="albertotorres">
+                    <?php if ($action === 'edit' && !can_change_username($loggedUser, $user_data['choir_id'] ?? null)): ?><span class="mt-1 block text-[10px] text-slate-500">Só o administrador deste coral pode alterar o nome de usuário.</span><?php endif; ?>
                 </div>
                 <div>
                     <label for="password" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -631,6 +645,8 @@ require_once __DIR__ . '/layout_header.php';
 function fillMemberData(select) {
     const selectedOption = select.options[select.selectedIndex];
     if (!selectedOption || select.value === '0') {
+        const usernameInput = document.getElementById('username');
+        if (usernameInput) usernameInput.readOnly = false;
         return;
     }
     
@@ -649,7 +665,10 @@ function fillMemberData(select) {
 
     if (document.getElementById('name')) document.getElementById('name').value = name;
     if (document.getElementById('email')) document.getElementById('email').value = email;
-    if (document.getElementById('username')) document.getElementById('username').value = username;
+    if (document.getElementById('username')) {
+        document.getElementById('username').value = username;
+        document.getElementById('username').readOnly = <?= $loggedUser['role'] === 'administrador' ? 'false' : 'true' ?>;
+    }
     if (document.getElementById('choir_id') && choirId) document.getElementById('choir_id').value = choirId;
     if (document.getElementById('cpf')) document.getElementById('cpf').value = cpf;
     if (document.getElementById('rg')) document.getElementById('rg').value = rg;
