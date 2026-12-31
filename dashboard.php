@@ -390,7 +390,7 @@ if (is_superadmin()) {
         <?php endif; ?>
     </div>
 
-<?php elseif (is_admin_user() || $user['role'] === 'colaborador'): ?>
+<?php elseif (!$isMemberDashboard && (is_admin_user() || $user['role'] === 'colaborador')): ?>
     
     <!-- Cards de Estatísticas -->
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
