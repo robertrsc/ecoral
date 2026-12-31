@@ -547,6 +547,9 @@ if (is_superadmin()) {
             ['href' => 'profile.php',  'icon' => '👤', 'title' => 'Perfil',     'subtitle' => 'Meus dados',                   'bg' => 'from-violet-500 to-purple-600',  'id' => 'tile-perfil'],
             ['href' => 'help.php',     'icon' => '❓', 'title' => 'Ajuda',      'subtitle' => 'Dúvidas frequentes',           'bg' => 'from-slate-600 to-slate-800',    'id' => 'tile-ajuda'],
         ];
+        if ($memberHasManagementAccess) {
+            $metroTiles[] = ['href' => 'dashboard.php?view=admin', 'icon' => '⚙️', 'title' => 'Administração', 'subtitle' => 'Suas funções administrativas', 'bg' => 'from-indigo-600 to-slate-800', 'id' => 'tile-administracao'];
+        }
         $metroTiles = array_values(array_filter($metroTiles, function ($tile) use ($choir_id) {
             if ($tile['id'] === 'tile-agenda') return choir_has_plan_feature($choir_id, 'schedule');
             if ($tile['id'] === 'tile-arquivos') return choir_has_plan_feature($choir_id, 'files');
@@ -558,9 +561,6 @@ if (is_superadmin()) {
     <div class="mb-4">
         <h1 class="text-xl md:text-2xl font-extrabold font-outfit text-slate-900 dark:text-white">Olá, <?= htmlspecialchars($firstName) ?>! 👋</h1>
         <p class="text-sm text-slate-500 dark:text-slate-400"><?= htmlspecialchars($choir['name']) ?></p>
-        <?php if ($memberHasManagementAccess): ?>
-            <a href="dashboard.php?view=admin" class="mt-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-sm font-semibold shadow-sm">⚙️ Funções administrativas <span aria-hidden="true">→</span></a>
-        <?php endif; ?>
     </div>
 
     <!-- Faixa discreta de total a pagar -->
