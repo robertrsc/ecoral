@@ -55,6 +55,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['form_action'] ?? '') === '
     }
 }
 
+// O Super Admin configura o Webbot diretamente no cadastro do coral selecionado.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['form_action'] ?? '', ['save_webbot', 'remove_webbot'], true)) {
+    $postedToken = $_POST['csrf'] ?? null;
+    if (!is_string($postedToken) || !hash_equals($_SESSION['choirs_csrf'], $postedToken)) {
+        $error = 'Sessão expirada. Atualize a página e tente novamente.';
+    } elseif ($action !== 'edit' || $edit_id <= 0) {
+        $error = 'Selecione um coral válido para configurar o Webbot.';
+    } else {
+        $formAction = $_POST['form_action'];
+        $postedSnippet = $_POST['webbot_snippet'] ?? null;
+        if ($formAction === 'save_webbot' && (!is_string($postedSnippet) || trim($postedSnippet) === '' || strlen(trim($postedSnippet)) > 20000
+            || !preg_match('/<script\b[^>]*>/i', $postedSnippet) || !preg_match('/<\/script\s*>/i', $postedSnippet))) {
+            $error = 'Cole o snippet completo, com as tags <script> e </script>, de até 20.000 caracteres.';
+        } else {
+            try {
+                if ($formAction === 'save_webbot') {
+                    $stmt = $pdo->prepare('INSERT INTO choir_webbot_settings (choir_id, snippet) VALUES (?, ?)
+                                           ON DUPLICATE KEY UPDATE snippet = VALUES(snippet)');
+                    $stmt->execute([$edit_id, trim($postedSnippet)]);
+                    set_flash_message('success', 'Webbot configurado para este coral.');
+                } else {
+                    $stmt = $pdo->prepare('DELETE FROM choir_webbot_settings WHERE choir_id = ?');
+                    $stmt->execute([$edit_id]);
+                    set_flash_message('success', 'Webbot removido deste coral.');
+                }
+                header('Location: choirs.php?action=edit&id=' . $edit_id);
+                exit;
+            } catch (PDOException $e) {
+                $error = 'Não foi possível salvar o Webbot. Verifique se o banco foi sincronizado.';
+            }
+        }
+    }
+}
+
 // Inserir / Atualizar
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['form_action'] ?? 'save') === 'save') {
     if (!hash_equals($_SESSION['choirs_csrf'], (string)($_POST['csrf'] ?? ''))) {
@@ -197,6 +231,8 @@ if ($action === 'reset' && $edit_id > 0) {
 
 // Buscar dados se for edição
 $choir_data = null;
+$webbotSnippet = '';
+$webbotConfigured = false;
 if ($action === 'edit' && $edit_id > 0) {
     $stmt = $pdo->prepare("SELECT * FROM choirs WHERE id = ?");
     $stmt->execute([$edit_id]);
@@ -205,6 +241,20 @@ if ($action === 'edit' && $edit_id > 0) {
         set_flash_message('error', 'Coral não encontrado.');
         header("Location: choirs.php");
         exit;
+    }
+    try {
+        $stmtWebbot = $pdo->prepare('SELECT snippet FROM choir_webbot_settings WHERE choir_id = ?');
+        $stmtWebbot->execute([$edit_id]);
+        $savedWebbotSnippet = $stmtWebbot->fetchColumn();
+        if ($savedWebbotSnippet !== false) {
+            $webbotSnippet = $savedWebbotSnippet;
+            $webbotConfigured = true;
+        }
+    } catch (PDOException $e) {
+        // A configuração fica disponível após a sincronização da nova tabela.
+    }
+    if (($_POST['form_action'] ?? '') === 'save_webbot' && is_string($_POST['webbot_snippet'] ?? null) && $error) {
+        $webbotSnippet = $_POST['webbot_snippet'];
     }
 }
 $publicPath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/www/ecoral/choirs.php')), '/');
@@ -337,6 +387,24 @@ require_once __DIR__ . '/layout_header.php';
         </form>
         <?php if ($action === 'edit'): ?>
             <div class="mt-8 border-t border-slate-200 pt-6 dark:border-slate-700">
+                <h3 class="text-sm font-bold text-slate-800 dark:text-white">Webbot de suporte</h3>
+                <p class="mt-1 text-xs text-slate-500">Cole o código completo do seu Webbot. Ele será executado nas páginas dos usuários deste coral; use apenas um provedor confiável.</p>
+                <form method="POST" action="choirs.php?action=edit&id=<?= (int)$edit_id ?>" class="mt-4 space-y-3">
+                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['choirs_csrf'], ENT_QUOTES) ?>">
+                    <input type="hidden" name="form_action" value="save_webbot">
+                    <label for="webbot_snippet" class="block text-xs font-semibold text-slate-600 dark:text-slate-300">Snippet JavaScript</label>
+                    <textarea id="webbot_snippet" name="webbot_snippet" rows="7" required maxlength="20000" spellcheck="false" placeholder="&lt;script src=&quot;https://exemplo.com/webbot.js&quot; async&gt;&lt;/script&gt;" class="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"><?= htmlspecialchars($webbotSnippet, ENT_QUOTES) ?></textarea>
+                    <button type="submit" class="rounded-lg bg-sky-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-sky-700">Salvar Webbot deste Coral</button>
+                </form>
+                <?php if ($webbotConfigured): ?>
+                    <form method="POST" action="choirs.php?action=edit&id=<?= (int)$edit_id ?>" class="mt-3" onsubmit="return confirm('Remover o Webbot deste coral?')">
+                        <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['choirs_csrf'], ENT_QUOTES) ?>">
+                        <input type="hidden" name="form_action" value="remove_webbot">
+                        <button type="submit" class="text-xs font-semibold text-red-600 hover:underline dark:text-red-400">Remover Webbot</button>
+                    </form>
+                <?php endif; ?>
+            </div>
+            <div class="mt-8 border-t border-slate-200 pt-6 dark:border-slate-700">
                 <h3 class="text-sm font-bold text-slate-800 dark:text-white">Links do coral</h3>
                 <p class="mt-1 text-xs text-slate-500">Os links usam o código do coral. Regenerá-los substitui os links anteriores e não altera os outros dados do cadastro. Salve as alterações acima antes de usar esta opção.</p>
                 <?php if ($loginLink && $registerLink): ?>
@@ -432,6 +500,7 @@ require_once __DIR__ . '/layout_header.php';
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-right text-xs font-medium space-x-2">
                                     <a href="choirs.php?action=edit&id=<?= $c['id'] ?>" class="text-coral-500 hover:text-coral-600 font-bold">Editar</a>
+                                    <a href="webbot-settings.php?choir_id=<?= (int)$c['id'] ?>" class="text-sky-600 hover:text-sky-700 font-bold">Webbot</a>
                                     <a href="choirs.php?action=reset&id=<?= $c['id'] ?>" onclick="return confirm('ATENÇÃO: Esta ação é irreversível! Todos os dados de cantores, equipe, comprovantes, faturamento e arquivos deste coral serão excluídos permanentemente, mantendo apenas os administradores. Deseja prosseguir?')" class="text-amber-500 hover:text-amber-600 font-bold">Resetar</a>
                                     <a href="choirs.php?action=delete&id=<?= $c['id'] ?>" onclick="return confirm('Deseja realmente excluir este coral? Todos os dados financeiros e cobranças vinculadas serão excluídos permanentemente. Usuários serão desvinculados.')" class="text-red-500 hover:text-red-600 font-bold">Excluir</a>
                                 </td>

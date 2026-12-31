@@ -49,6 +49,7 @@ if ($loggedUser) {
             ]],
             ['label' => 'Sistema', 'links' => [
                 ['href' => 'smtp-settings.php', 'label' => 'SMTP'],
+                ['href' => 'webbot-settings.php', 'label' => 'Webbot de suporte'],
                 ['href' => 'backups.php', 'label' => 'Backups'],
                 ['href' => 'db-sync.php', 'label' => 'Sincronizar banco'],
             ]],
@@ -438,6 +439,7 @@ if ($loggedUser) {
                             <a href="users.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Usuários</a>
                             <a href="members.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Membros</a>
                             <a href="smtp-settings.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">SMTP</a>
+                            <a href="webbot-settings.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Webbot de suporte</a>
                             <a href="backups.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Backups</a>
                             <a href="db-sync.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">DB Sync</a>
                             <a href="schedule.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Agenda</a>

@@ -1,12 +1,46 @@
 <?php
 require_once __DIR__ . '/config.php';
-require_role('administrador');
+require_login();
 
 $user = get_logged_user();
-$choirId = (int)$user['choir_id'];
-if ($choirId <= 0) {
+$isSuperadmin = is_superadmin($user);
+if (!$isSuperadmin && $user['role'] !== 'administrador') {
+    set_flash_message('error', 'Você não tem permissão para configurar o Webbot.');
+    header('Location: dashboard.php');
+    exit;
+}
+$choirId = $isSuperadmin ? (int)($_GET['choir_id'] ?? 0) : (int)$user['choir_id'];
+if (!$isSuperadmin && $choirId <= 0) {
     set_flash_message('error', 'Seu usuário não está vinculado a um coral.');
     header('Location: dashboard.php');
+    exit;
+}
+
+if ($isSuperadmin && $choirId <= 0) {
+    $choirs = $pdo->query('SELECT id, name FROM choirs ORDER BY name')->fetchAll();
+    require_once __DIR__ . '/layout_header.php';
+    ?>
+    <div class="mx-auto max-w-3xl">
+        <h1 class="mb-2 text-2xl font-bold font-outfit text-slate-900 dark:text-white">Webbot de suporte</h1>
+        <p class="mb-5 text-sm text-slate-500 dark:text-slate-400">Escolha o coral que receberá o Webbot.</p>
+        <div class="space-y-2">
+            <?php foreach ($choirs as $choirOption): ?>
+                <a href="webbot-settings.php?choir_id=<?= (int)$choirOption['id'] ?>" class="block rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-800 hover:border-coral-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"><?= htmlspecialchars($choirOption['name']) ?></a>
+            <?php endforeach; ?>
+            <?php if (!$choirs): ?><p class="text-sm text-slate-500">Nenhum coral cadastrado.</p><?php endif; ?>
+        </div>
+    </div>
+    <?php
+    require_once __DIR__ . '/layout_footer.php';
+    exit;
+}
+
+$stmtChoir = $pdo->prepare('SELECT name FROM choirs WHERE id = ?');
+$stmtChoir->execute([$choirId]);
+$choirName = $stmtChoir->fetchColumn();
+if ($choirName === false) {
+    set_flash_message('error', 'Coral não encontrado.');
+    header('Location: ' . ($isSuperadmin ? 'choirs.php' : 'dashboard.php'));
     exit;
 }
 
@@ -47,7 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $error === null) {
                                            ON DUPLICATE KEY UPDATE snippet = VALUES(snippet)');
                     $stmt->execute([$choirId, $snippet]);
                     set_flash_message('success', 'Webbot configurado para este coral.');
-                    header('Location: webbot-settings.php');
+                    header('Location: webbot-settings.php' . ($isSuperadmin ? '?choir_id=' . $choirId : ''));
                     exit;
                 } catch (PDOException $e) {
                     $error = 'Não foi possível salvar o Webbot. Verifique se o banco foi sincronizado.';
@@ -59,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $error === null) {
             $stmt = $pdo->prepare('DELETE FROM choir_webbot_settings WHERE choir_id = ?');
             $stmt->execute([$choirId]);
             set_flash_message('success', 'Webbot removido deste coral.');
-            header('Location: webbot-settings.php');
+            header('Location: webbot-settings.php' . ($isSuperadmin ? '?choir_id=' . $choirId : ''));
             exit;
         } catch (PDOException $e) {
             $error = 'Não foi possível remover o Webbot.';
@@ -74,7 +108,8 @@ require_once __DIR__ . '/layout_header.php';
 <div class="mx-auto max-w-3xl">
     <div class="mb-6">
         <h1 class="text-2xl font-bold font-outfit text-slate-900 dark:text-white">Webbot de suporte</h1>
-        <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Configure o balão de suporte exibido nas páginas dos usuários deste coral.</p>
+        <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Configure o balão de suporte exibido nas páginas dos usuários do coral <strong><?= htmlspecialchars($choirName) ?></strong>.</p>
+        <?php if ($isSuperadmin): ?><a href="choirs.php?action=edit&id=<?= $choirId ?>" class="mt-2 inline-block text-sm font-semibold text-coral-600 hover:underline">← Voltar ao cadastro do coral</a><?php endif; ?>
     </div>
 
     <?php if ($error): ?>

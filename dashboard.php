@@ -309,6 +309,10 @@ if (is_superadmin()) {
                     <span>⚙️</span>
                     Configurações SMTP
                 </a>
+                <a href="webbot-settings.php" class="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-sky-600 hover:text-white dark:bg-slate-900 dark:hover:bg-sky-600 transition-all font-medium text-sm">
+                    <span>🤖</span>
+                    Webbot de Suporte por Coral
+                </a>
                 <a href="backups.php" class="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-teal-500 hover:text-white dark:bg-slate-900 dark:hover:bg-teal-600 transition-all font-medium text-sm">
                     <span>📦</span>
                     Gerar e Restaurar Backup
