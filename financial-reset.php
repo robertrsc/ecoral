@@ -2,12 +2,13 @@
 // financial-reset.php — Reset Financeiro
 // Limpa todas as cobranças, pagamentos e comprovantes físicos.
 // Mantém os cadastros de usuários, corais e configurações.
-// Acesso: superadmin, administrador, financeiro
+// Acesso: perfis e membros com permissão financeira
 
 require_once 'config.php';
 require_login();
+$loggedUser = get_logged_user();
 
-// Apenas administradores (não colaboradores, não membros)
+// Exige permissão financeira administrativa
 if (!is_admin_user()) {
     header("Location: dashboard.php");
     exit;

@@ -3,6 +3,12 @@
 require_once __DIR__ . '/config.php';
 require_login();
 $loggedUser = get_logged_user();
+$isMemberDashboard = $loggedUser['role'] === 'membro';
+$memberHasManagementAccess = $isMemberDashboard && (
+    has_permission('manage_schedule') || has_permission('manage_files')
+    || has_permission('manage_users') || has_permission('manage_financial')
+);
+$showMemberManagement = $memberHasManagementAccess && ($_GET['view'] ?? '') === 'admin';
 
 // Endpoint AJAX: Carregar histórico de uma cobrança
 if (isset($_GET['ajax_action']) && $_GET['ajax_action'] === 'get_billing_history') {
@@ -130,7 +136,7 @@ if (is_superadmin()) {
         die("Coral não encontrado.");
     }
     
-    if (is_admin_user()) {
+    if (is_admin_user() && !$isMemberDashboard) {
         // Administradores do coral (Administrador e Financeiro)
         // Contador de cantores do coral
         $stmtCantores = $pdo->prepare("SELECT COUNT(*) FROM users WHERE choir_id = ? AND role = 'membro'");
@@ -186,7 +192,7 @@ if (is_superadmin()) {
                                             ORDER BY r.id DESC LIMIT 5");
         $stmtLatestReceipts->execute([$choir_id]);
         $latestReceipts = $stmtLatestReceipts->fetchAll();
-    } else {
+    } elseif (!$showMemberManagement) {
         // Membro cantor
         // Saldo disponível na conta do membro
         $memberBalance = $user['balance'];
@@ -344,6 +350,46 @@ if (is_superadmin()) {
 <!-- ==============================================
      2. DASHBOARD DO ADMINISTRADOR / FINANCEIRO / COLABORADOR
      ============================================== -->
+<?php elseif ($showMemberManagement): ?>
+    <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+            <h1 class="text-2xl font-bold font-outfit text-slate-900 dark:text-white">Funções administrativas</h1>
+            <p class="text-sm text-slate-500 dark:text-slate-400">Acesse as funções delegadas a você no coral <?= htmlspecialchars($choir['name']) ?>.</p>
+        </div>
+        <a href="dashboard.php" class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">← Voltar ao painel de membro</a>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <?php if (has_permission('manage_schedule')): ?>
+            <a href="schedule.php" class="block rounded-2xl bg-white dark:bg-slate-800 p-5 border border-slate-100 dark:border-slate-700 hover:border-sky-400 shadow-sm">
+                <span class="text-2xl">📅</span><h2 class="mt-3 font-bold text-slate-900 dark:text-white">Administrar agenda</h2><p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Organizar eventos e ensaios.</p>
+            </a>
+        <?php endif; ?>
+        <?php if (has_permission('manage_files')): ?>
+            <a href="files.php" class="block rounded-2xl bg-white dark:bg-slate-800 p-5 border border-slate-100 dark:border-slate-700 hover:border-amber-400 shadow-sm">
+                <span class="text-2xl">📂</span><h2 class="mt-3 font-bold text-slate-900 dark:text-white">Administrar arquivos</h2><p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Compartilhar materiais com o coral.</p>
+            </a>
+        <?php endif; ?>
+        <?php if (has_permission('manage_users')): ?>
+            <a href="members.php" class="block rounded-2xl bg-white dark:bg-slate-800 p-5 border border-slate-100 dark:border-slate-700 hover:border-indigo-400 shadow-sm">
+                <span class="text-2xl">🎤</span><h2 class="mt-3 font-bold text-slate-900 dark:text-white">Gerenciar membros</h2><p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Cadastrar e aprovar cantores.</p>
+            </a>
+            <a href="users.php" class="block rounded-2xl bg-white dark:bg-slate-800 p-5 border border-slate-100 dark:border-slate-700 hover:border-indigo-400 shadow-sm">
+                <span class="text-2xl">👥</span><h2 class="mt-3 font-bold text-slate-900 dark:text-white">Gerenciar equipe</h2><p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Administrar usuários do coral.</p>
+            </a>
+        <?php endif; ?>
+        <?php if (has_permission('manage_financial')): ?>
+            <a href="billing.php" class="block rounded-2xl bg-white dark:bg-slate-800 p-5 border border-slate-100 dark:border-slate-700 hover:border-emerald-400 shadow-sm">
+                <span class="text-2xl">💰</span><h2 class="mt-3 font-bold text-slate-900 dark:text-white">Gerenciar cobranças</h2><p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Criar e acompanhar cobranças.</p>
+            </a>
+            <a href="payments.php?view=admin" class="block rounded-2xl bg-white dark:bg-slate-800 p-5 border border-slate-100 dark:border-slate-700 hover:border-emerald-400 shadow-sm">
+                <span class="text-2xl">🧾</span><h2 class="mt-3 font-bold text-slate-900 dark:text-white">Gerenciar pagamentos</h2><p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Analisar comprovantes do coral.</p>
+            </a>
+            <a href="financial-reset.php" class="block rounded-2xl bg-white dark:bg-slate-800 p-5 border border-slate-100 dark:border-slate-700 hover:border-rose-400 shadow-sm">
+                <span class="text-2xl">⚙️</span><h2 class="mt-3 font-bold text-slate-900 dark:text-white">Reset financeiro</h2><p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Acessar as opções de reinicialização financeira.</p>
+            </a>
+        <?php endif; ?>
+    </div>
+
 <?php elseif (is_admin_user() || $user['role'] === 'colaborador'): ?>
     
     <!-- Cards de Estatísticas -->
@@ -512,6 +558,9 @@ if (is_superadmin()) {
     <div class="mb-4">
         <h1 class="text-xl md:text-2xl font-extrabold font-outfit text-slate-900 dark:text-white">Olá, <?= htmlspecialchars($firstName) ?>! 👋</h1>
         <p class="text-sm text-slate-500 dark:text-slate-400"><?= htmlspecialchars($choir['name']) ?></p>
+        <?php if ($memberHasManagementAccess): ?>
+            <a href="dashboard.php?view=admin" class="mt-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-sm font-semibold shadow-sm">⚙️ Funções administrativas <span aria-hidden="true">→</span></a>
+        <?php endif; ?>
     </div>
 
     <!-- Faixa discreta de total a pagar -->
@@ -606,24 +655,6 @@ if (is_superadmin()) {
             Ver todas as cobranças<?= $openCount > 3 ? ' (' . $openCount . ')' : '' ?> ›
         </a>
     </section>
-
-    <?php if (has_permission('manage_schedule') || has_permission('manage_files') || has_permission('manage_users')): ?>
-        <!-- Atalhos extras para coralistas com permissões administrativas -->
-        <section class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-700/50 mb-6">
-            <h2 class="text-sm font-bold font-outfit text-slate-800 dark:text-white mb-3">Gestão</h2>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <?php if (has_permission('manage_schedule')): ?>
-                    <a href="schedule.php" class="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/30 text-sky-700 dark:text-sky-300 font-semibold text-sm text-center">📅 Administrar Agenda</a>
-                <?php endif; ?>
-                <?php if (has_permission('manage_files')): ?>
-                    <a href="files.php" class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 font-semibold text-sm text-center">📁 Administrar Arquivos</a>
-                <?php endif; ?>
-                <?php if (has_permission('manage_users')): ?>
-                    <a href="members.php" class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 font-semibold text-sm text-center">👥 Gerenciar Membros</a>
-                <?php endif; ?>
-            </div>
-        </section>
-    <?php endif; ?>
 
     <!-- Modal para Pagar usando Saldo -->
     <?php if ($memberBalance > 0 && !empty($myOpenBillings)): ?>

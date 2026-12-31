@@ -24,6 +24,12 @@ if ($loggedUser && !empty($loggedUser['choir_id'])) {
 
 $isMemberApp = $loggedUser && ($loggedUser['role'] ?? '') === 'membro';
 $currentPage = basename($_SERVER['PHP_SELF']);
+$isMemberAdminNavigation = $isMemberApp && (
+    ($currentPage === 'dashboard.php' && ($_GET['view'] ?? '') === 'admin')
+    || ($currentPage === 'payments.php' && ($_GET['view'] ?? '') === 'admin' && has_permission('manage_financial'))
+    || in_array($currentPage, ['users.php', 'members.php', 'billing.php', 'financial-reset.php'], true)
+);
+$memberPaymentHref = $isMemberAdminNavigation && has_permission('manage_financial') ? 'payments.php?view=admin' : 'payments.php';
 $desktopNavGroups = [];
 if ($loggedUser) {
     if (is_superadmin()) {
@@ -49,10 +55,10 @@ if ($loggedUser) {
         ];
     } else {
         $managementLinks = [];
-        if (has_permission('manage_users') || $loggedUser['role'] === 'administrador') {
+        if ((!$isMemberApp || $isMemberAdminNavigation) && (has_permission('manage_users') || $loggedUser['role'] === 'administrador')) {
             $managementLinks[] = ['href' => 'users.php', 'label' => 'Usuários'];
         }
-        if (has_permission('manage_users')) {
+        if ((!$isMemberApp || $isMemberAdminNavigation) && has_permission('manage_users')) {
             $managementLinks[] = ['href' => 'members.php', 'label' => 'Membros'];
         }
         if ($loggedUser['role'] === 'administrador') {
@@ -66,11 +72,11 @@ if ($loggedUser) {
         if (in_array($loggedUser['role'], ['administrador', 'financeiro'], true)) {
             $financeLinks[] = ['href' => 'subscriptions.php', 'label' => 'Plano e mensalidades'];
         }
-        if (has_permission('manage_financial')) {
+        if ((!$isMemberApp || $isMemberAdminNavigation) && has_permission('manage_financial')) {
             $financeLinks[] = ['href' => 'billing.php', 'label' => 'Cobranças'];
         }
-        $financeLinks[] = ['href' => 'payments.php', 'label' => $isMemberApp ? 'Cobranças e comprovantes' : 'Pagamentos'];
-        if (has_permission('manage_financial')) {
+        $financeLinks[] = ['href' => $memberPaymentHref, 'label' => $isMemberApp ? 'Cobranças e comprovantes' : 'Pagamentos'];
+        if ((!$isMemberApp || $isMemberAdminNavigation) && has_permission('manage_financial')) {
             $financeLinks[] = ['href' => 'financial-reset.php', 'label' => 'Reset financeiro'];
         }
         $desktopNavGroups[] = ['label' => 'Financeiro', 'links' => $financeLinks];
@@ -291,7 +297,7 @@ if ($loggedUser) {
                     <nav class="hidden lg:flex items-center ml-8 gap-1" aria-label="Navegação principal">
                         <a href="dashboard.php" <?= $currentPage === 'dashboard.php' ? 'aria-current="page"' : '' ?> class="px-3 py-2 rounded-lg text-sm font-medium transition-colors <?= $currentPage === 'dashboard.php' ? 'bg-coral-50 text-coral-600 dark:bg-coral-500/10 dark:text-coral-400' : 'text-slate-700 hover:bg-slate-100 hover:text-coral-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-coral-400' ?>">Dashboard</a>
                         <?php foreach ($desktopNavGroups as $group): ?>
-                            <?php $groupIsActive = in_array($currentPage, array_column($group['links'], 'href'), true); ?>
+                            <?php $groupIsActive = in_array($currentPage, array_map(static fn($link) => parse_url($link['href'], PHP_URL_PATH), $group['links']), true); ?>
                             <details class="desktop-nav-group relative">
                                 <summary class="flex cursor-pointer list-none items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-coral-500 <?= $groupIsActive ? 'bg-coral-50 text-coral-600 dark:bg-coral-500/10 dark:text-coral-400' : 'text-slate-700 hover:bg-slate-100 hover:text-coral-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-coral-400' ?>">
                                     <?= htmlspecialchars($group['label']) ?>
@@ -299,7 +305,7 @@ if ($loggedUser) {
                                 </summary>
                                 <div class="desktop-nav-panel absolute left-0 top-full z-50 mt-2 min-w-[210px] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-800">
                                     <?php foreach ($group['links'] as $link): ?>
-                                        <a href="<?= htmlspecialchars($link['href']) ?>" <?= $currentPage === $link['href'] ? 'aria-current="page"' : '' ?> class="block rounded-lg px-3 py-2 text-sm transition-colors <?= $currentPage === $link['href'] ? 'bg-coral-50 font-semibold text-coral-600 dark:bg-coral-500/10 dark:text-coral-400' : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700' ?>"><?= htmlspecialchars($link['label']) ?></a>
+                                        <a href="<?= htmlspecialchars($link['href']) ?>" <?= $currentPage === parse_url($link['href'], PHP_URL_PATH) ? 'aria-current="page"' : '' ?> class="block rounded-lg px-3 py-2 text-sm transition-colors <?= $currentPage === parse_url($link['href'], PHP_URL_PATH) ? 'bg-coral-50 font-semibold text-coral-600 dark:bg-coral-500/10 dark:text-coral-400' : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700' ?>"><?= htmlspecialchars($link['label']) ?></a>
                                     <?php endforeach; ?>
                                 </div>
                             </details>
@@ -361,6 +367,9 @@ if ($loggedUser) {
                         <!-- Dropdown Menu Usuário -->
                         <div id="user-menu-dropdown" class="absolute right-0 top-full z-50 mt-2 w-48 origin-top-right rounded-md bg-white dark:bg-slate-800 py-1 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none hidden">
                             <a href="profile.php" class="block px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">Meu Perfil</a>
+                            <?php if ($isMemberApp && (has_permission('manage_schedule') || has_permission('manage_files') || has_permission('manage_users') || has_permission('manage_financial'))): ?>
+                                <a href="dashboard.php?view=admin" class="block px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">Funções administrativas</a>
+                            <?php endif; ?>
                             <hr class="border-slate-200 dark:border-slate-700 my-1">
                             <a href="login.php?logout=1" class="block px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-700">Sair</a>
                         </div>
@@ -481,10 +490,10 @@ if ($loggedUser) {
     <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
         <?php if ($loggedUser && $currentPage !== 'dashboard.php'): ?>
             <!-- Botão Voltar ao início -->
-            <a href="dashboard.php" id="back-to-dashboard"
+            <a href="<?= $isMemberAdminNavigation ? 'dashboard.php?view=admin' : 'dashboard.php' ?>" id="back-to-dashboard"
                class="inline-flex items-center gap-2 mb-3 -ml-1 px-3 py-2 min-h-[44px] rounded-xl text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"/></svg>
-                Voltar ao início
+                <?= $isMemberAdminNavigation ? 'Voltar às funções administrativas' : 'Voltar ao início' ?>
             </a>
         <?php endif; ?>
         

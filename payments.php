@@ -4,6 +4,9 @@ require_once __DIR__ . '/config.php';
 require_login();
 
 $user = get_logged_user();
+$showAdminPayments = $user['role'] !== 'membro' || (has_permission('manage_financial') && ($_GET['view'] ?? '') === 'admin');
+$showMemberPayments = !$showAdminPayments;
+$adminPaymentsSuffix = $user['role'] === 'membro' ? '?view=admin' : '';
 
 // Endpoint AJAX para buscar cobranças de outro membro do mesmo coral
 if (isset($_GET['action']) && $_GET['action'] === 'fetch_member_billings') {
@@ -409,7 +412,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
             
             set_flash_message('success', 'Comprovante aprovado com sucesso! Saldo e status de cobranças atualizados.');
-            header("Location: payments.php");
+            header('Location: payments.php' . $adminPaymentsSuffix);
             exit;
         } catch (Exception $e) {
             $pdo->rollBack();
@@ -459,7 +462,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             
             $pdo->commit();
             set_flash_message('success', 'Comprovante rejeitado. As cobranças associadas voltaram a constar em aberto.');
-            header("Location: payments.php");
+            header('Location: payments.php' . $adminPaymentsSuffix);
             exit;
         } catch (Exception $e) {
             $pdo->rollBack();
@@ -574,7 +577,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
             
             set_flash_message('success', 'Baixa manual desfeita com sucesso! A cobrança retornou para em aberto e os valores foram estornados.');
-            header("Location: payments.php");
+            header('Location: payments.php' . $adminPaymentsSuffix);
             exit;
         } catch (Exception $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -587,7 +590,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // CARREGAR DADOS DE VISUALIZAÇÃO
 // ==============================================
 
-if ($user['role'] === 'membro') {
+if ($showMemberPayments) {
     // Membro: Cobranças em aberto ou aguardando aprovação
     $stmtMyBillings = $pdo->prepare("SELECT mb.*, bi.title, bi.amount as item_amount, bi.type as billing_type 
                                      FROM member_billing mb 
@@ -718,7 +721,7 @@ if ($user['role'] === 'membro') {
 $activeTab = strtolower(trim($_GET['tab'] ?? $_GET['view'] ?? $_GET['from'] ?? ''));
 $isFinanceiroTab = in_array($activeTab, ['financeiro', 'historico']);
 // Se o usuário veio pelo botão Financeiro, inicia o card Enviar Comprovante collapsado
-$collapseUploadCard = ($user['role'] === 'membro') && $isFinanceiroTab && empty($error);
+$collapseUploadCard = $showMemberPayments && $isFinanceiroTab && empty($error);
 
 require_once __DIR__ . '/layout_header.php';
 ?>
@@ -728,7 +731,7 @@ require_once __DIR__ . '/layout_header.php';
         <span>🧾</span> Pagamentos & Comprovantes
     </h1>
     <p class="text-xs text-slate-500 dark:text-slate-400">
-        <?php if ($user['role'] === 'membro'): ?>
+        <?php if ($showMemberPayments): ?>
             Envie seus comprovantes para quitação de mensalidades ou verifique seu extrato pessoal.
         <?php else: ?>
             Verifique e valide os comprovantes de pagamento enviados pelos cantores do coral.
@@ -744,7 +747,7 @@ require_once __DIR__ . '/layout_header.php';
 
 <div class="space-y-6">
 
-        <?php if ($user['role'] === 'membro'): ?>
+        <?php if ($showMemberPayments): ?>
             <!-- ==============================================
                  CARD: MINHAS COBRANÇAS EM ABERTO (MEMBRO)
                  ============================================== -->
@@ -922,17 +925,17 @@ require_once __DIR__ . '/layout_header.php';
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-100 dark:border-slate-700/50">
                 <div>
                     <h2 class="text-base font-bold font-outfit text-slate-800 dark:text-white">
-                        <?= $user['role'] === 'membro' ? 'Meu Histórico de Comprovantes' : 'Todos os Comprovantes Recebidos' ?>
+                        <?= $showMemberPayments ? 'Meu Histórico de Comprovantes' : 'Todos os Comprovantes Recebidos' ?>
                     </h2>
                     <p class="text-xs text-slate-400">
-                        <?= $user['role'] === 'membro' ? 'Acompanhe o status de validação dos seus envios.' : 'Filtre e gerencie os comprovantes anexados pelos coralistas.' ?>
+                        <?= $showMemberPayments ? 'Acompanhe o status de validação dos seus envios.' : 'Filtre e gerencie os comprovantes anexados pelos coralistas.' ?>
                     </p>
                 </div>
 
-                <?php if ($user['role'] !== 'membro'): ?>
+                <?php if ($showAdminPayments): ?>
                     <!-- Filtros Rápidos por Status (Pendentes / Confirmados / Todos) -->
                     <div class="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-900/60 rounded-xl self-start md:self-auto overflow-x-auto max-w-full">
-                        <a href="payments.php?receipt_status=all"
+                        <a href="payments.php?receipt_status=all<?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
                            class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 <?= $receiptStatusFilter === 'all' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white' ?>">
                             <span>Todos</span>
                             <span class="px-1.5 py-0.2 rounded-full text-[10px] <?= $receiptStatusFilter === 'all' ? 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300' : 'bg-slate-200/60 dark:bg-slate-800 text-slate-500' ?>">
@@ -940,7 +943,7 @@ require_once __DIR__ . '/layout_header.php';
                             </span>
                         </a>
 
-                        <a href="payments.php?receipt_status=pending"
+                        <a href="payments.php?receipt_status=pending<?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
                            class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 <?= $receiptStatusFilter === 'pending' ? 'bg-amber-500 text-white shadow-xs' : 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30' ?>">
                             <span>⏳ Pendentes</span>
                             <span class="px-1.5 py-0.2 rounded-full text-[10px] <?= $receiptStatusFilter === 'pending' ? 'bg-white/20 text-white' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300' ?>">
@@ -948,7 +951,7 @@ require_once __DIR__ . '/layout_header.php';
                             </span>
                         </a>
 
-                        <a href="payments.php?receipt_status=approved"
+                        <a href="payments.php?receipt_status=approved<?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
                            class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 <?= $receiptStatusFilter === 'approved' ? 'bg-emerald-600 text-white shadow-xs' : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30' ?>">
                             <span>✅ Confirmados</span>
                             <span class="px-1.5 py-0.2 rounded-full text-[10px] <?= $receiptStatusFilter === 'approved' ? 'bg-white/20 text-white' : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' ?>">
@@ -974,7 +977,7 @@ require_once __DIR__ . '/layout_header.php';
                                     </span>
                                 </div>
                                 
-                                <?php if ($user['role'] !== 'membro'): ?>
+                                <?php if ($showAdminPayments): ?>
                                     <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">
                                         Membro: <?= htmlspecialchars($rl['member_name']) ?> <span class="text-[10px] text-slate-400 font-normal">(<?= htmlspecialchars($rl['member_email']) ?>)</span>
                                     </p>
@@ -1001,8 +1004,8 @@ require_once __DIR__ . '/layout_header.php';
                                     <span class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 flex items-center gap-1">
                                         <?= $rl['filename'] === 'balance_deduction' ? '💳 Baixa via Saldo' : ($rl['filename'] === 'voucher_deduction' ? '🎫 Voucher' : '📝 Baixa Manual') ?>
                                     </span>
-                                    <?php if (is_admin_user()): ?>
-                                        <form action="payments.php" method="POST" class="inline" onsubmit="return confirm('Deseja realmente desfazer esta baixa manual? O valor de <?= format_currency($rl['amount']) ?> será estornado.');">
+                                    <?php if ($showAdminPayments && is_admin_user()): ?>
+                                        <form action="payments.php<?= $adminPaymentsSuffix ?>" method="POST" class="inline" onsubmit="return confirm('Deseja realmente desfazer esta baixa manual? O valor de <?= format_currency($rl['amount']) ?> será estornado.');">
                                             <input type="hidden" name="action" value="revert_manual_payment">
                                             <input type="hidden" name="receipt_id" value="<?= $rl['id'] ?>">
                                             <button type="submit" class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 text-xs font-semibold border border-rose-200 dark:border-rose-800 transition-colors flex items-center gap-1">
@@ -1019,8 +1022,8 @@ require_once __DIR__ . '/layout_header.php';
                                 <?php endif; ?>
                                 
                                 <!-- Ações Administrativas (Apenas se pendente e se for usuário admin) -->
-                                <?php if ($rl['status'] === 'pending' && is_admin_user()): ?>
-                                    <form action="payments.php" method="POST" class="inline flex gap-1 w-full sm:w-auto">
+                                <?php if ($rl['status'] === 'pending' && $showAdminPayments && is_admin_user()): ?>
+                                    <form action="payments.php<?= $adminPaymentsSuffix ?>" method="POST" class="inline flex gap-1 w-full sm:w-auto">
                                         <input type="hidden" name="receipt_id" value="<?= $rl['id'] ?>">
                                         <button type="submit" name="action" value="reject_receipt" onclick="return confirm('Deseja rejeitar este comprovante?')"
                                                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-red-500 hover:bg-red-600 text-white text-xs font-semibold transition-colors">
@@ -1039,7 +1042,7 @@ require_once __DIR__ . '/layout_header.php';
             <?php endif; ?>
         </div>
 
-        <?php if ($user['role'] === 'membro'): ?>
+        <?php if ($showMemberPayments): ?>
             <!-- HISTÓRICO DE PAGAMENTOS REALIZADOS (MEMBRO APENAS) -->
             <div class="bg-white dark:bg-slate-800 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-700/50">
                 <h2 class="text-base font-bold font-outfit text-slate-800 dark:text-white mb-4">
@@ -1084,7 +1087,7 @@ require_once __DIR__ . '/layout_header.php';
         <?php endif; ?>
     </div>
 
-<?php if ($user['role'] === 'membro' && $memberBalance > 0 && !empty($selectableBillings)): ?>
+<?php if ($showMemberPayments && $memberBalance > 0 && !empty($selectableBillings)): ?>
     <!-- Modal para Pagar usando Saldo -->
     <div id="modal-pay-balance" class="fixed inset-0 z-50 overflow-y-auto hidden">
         <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
