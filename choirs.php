@@ -18,8 +18,45 @@ try {
 $planNames = array_column($availablePlans, 'name', 'id');
 $planLimits = array_column($availablePlans, 'max_members', 'id');
 
+// Gerar novos links sem alterar os demais dados do coral.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['form_action'] ?? '') === 'regenerate_links') {
+    if (!hash_equals($_SESSION['choirs_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        $error = 'Sessão expirada. Atualize a página e tente novamente.';
+    } elseif ($action !== 'edit' || $edit_id <= 0) {
+        $error = 'Selecione um coral válido para regenerar os links.';
+    } else {
+        try {
+            $stmt = $pdo->prepare('SELECT code FROM choirs WHERE id = ?');
+            $stmt->execute([$edit_id]);
+            $currentCode = $stmt->fetchColumn();
+            if ($currentCode === false) {
+                $error = 'Coral não encontrado.';
+            } else {
+                $updated = false;
+                for ($attempt = 0; $attempt < 5 && !$updated; $attempt++) {
+                    $newCode = strtoupper(bin2hex(random_bytes(8)));
+                    if ($newCode === $currentCode) continue;
+                    try {
+                        $stmt = $pdo->prepare('UPDATE choirs SET code = ? WHERE id = ?');
+                        $stmt->execute([$newCode, $edit_id]);
+                        $updated = $stmt->rowCount() === 1;
+                    } catch (PDOException $e) {
+                        if ((string)$e->getCode() !== '23000') throw $e;
+                    }
+                }
+                if (!$updated) throw new RuntimeException('Não foi possível gerar um código único. Tente novamente.');
+                set_flash_message('success', 'Novos links de login e cadastro gerados. Copie os links atualizados abaixo.');
+                header('Location: choirs.php?action=edit&id=' . $edit_id);
+                exit;
+            }
+        } catch (Exception $e) {
+            $error = 'Não foi possível regenerar os links: ' . $e->getMessage();
+        }
+    }
+}
+
 // Inserir / Atualizar
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['form_action'] ?? 'save') === 'save') {
     if (!hash_equals($_SESSION['choirs_csrf'], (string)($_POST['csrf'] ?? ''))) {
         $error = 'Sessão expirada. Atualize a página e tente novamente.';
     }
@@ -170,6 +207,14 @@ if ($action === 'edit' && $edit_id > 0) {
         exit;
     }
 }
+$loginLink = null;
+$registerLink = null;
+if ($choir_data && !empty($choir_data['code'])) {
+    $linkBase = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http')
+        . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . '/www/ecoral/';
+    $loginLink = $linkBase . 'login.php?' . rawurlencode($choir_data['code']);
+    $registerLink = $linkBase . 'register.php?code=' . rawurlencode($choir_data['code']);
+}
 
 // Listar todos os corais
 $choirs = [];
@@ -226,6 +271,7 @@ require_once __DIR__ . '/layout_header.php';
         
         <form action="choirs.php?action=<?= $action ?><?= $action === 'edit' ? '&id=' . $edit_id : '' ?>" method="POST" enctype="multipart/form-data" class="space-y-4">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['choirs_csrf']) ?>">
+            <input type="hidden" name="form_action" value="save">
             <div>
                 <label for="name" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Nome do Coral *</label>
                 <input type="text" name="name" id="name" required value="<?= htmlspecialchars($choir_data['name'] ?? '') ?>"
@@ -287,6 +333,35 @@ require_once __DIR__ . '/layout_header.php';
                 </button>
             </div>
         </form>
+        <?php if ($action === 'edit'): ?>
+            <div class="mt-8 border-t border-slate-200 pt-6 dark:border-slate-700">
+                <h3 class="text-sm font-bold text-slate-800 dark:text-white">Links do coral</h3>
+                <p class="mt-1 text-xs text-slate-500">Os links usam o código do coral. Regenerá-los substitui os links anteriores e não altera os outros dados do cadastro. Salve as alterações acima antes de usar esta opção.</p>
+                <?php if ($loginLink && $registerLink): ?>
+                    <div class="mt-4 space-y-3">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300">Login</label>
+                            <div class="mt-1 flex gap-2">
+                                <input readonly value="<?= htmlspecialchars($loginLink, ENT_QUOTES) ?>" class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                                <button type="button" onclick="copyToClipboard(<?= json_encode($loginLink, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, this)" class="rounded-lg border border-coral-500 px-3 py-2 text-xs font-semibold text-coral-600">Copiar</button>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300">Cadastro de novo membro</label>
+                            <div class="mt-1 flex gap-2">
+                                <input readonly value="<?= htmlspecialchars($registerLink, ENT_QUOTES) ?>" class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                                <button type="button" onclick="copyToClipboard(<?= json_encode($registerLink, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, this)" class="rounded-lg border border-coral-500 px-3 py-2 text-xs font-semibold text-coral-600">Copiar</button>
+                            </div>
+                        </div>
+                    </div>
+                <?php endif; ?>
+                <form method="POST" action="choirs.php?action=edit&id=<?= (int)$edit_id ?>" class="mt-4" onsubmit="return confirm('Gerar novos links para este coral? Os links anteriores deixarão de direcionar para ele.')">
+                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['choirs_csrf']) ?>">
+                    <input type="hidden" name="form_action" value="regenerate_links">
+                    <button type="submit" class="rounded-lg bg-amber-500 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-600">Regenerar links</button>
+                </form>
+            </div>
+        <?php endif; ?>
     </div>
 
 <!-- ==============================================
