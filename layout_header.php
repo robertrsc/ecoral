@@ -24,6 +24,66 @@ if ($loggedUser && !empty($loggedUser['choir_id'])) {
 
 $isMemberApp = $loggedUser && ($loggedUser['role'] ?? '') === 'membro';
 $currentPage = basename($_SERVER['PHP_SELF']);
+$desktopNavGroups = [];
+if ($loggedUser) {
+    if (is_superadmin()) {
+        $desktopNavGroups = [
+            ['label' => 'Gestão', 'links' => [
+                ['href' => 'choirs.php', 'label' => 'Corais'],
+                ['href' => 'users.php', 'label' => 'Usuários'],
+                ['href' => 'members.php', 'label' => 'Membros'],
+            ]],
+            ['label' => 'Assinaturas', 'links' => [
+                ['href' => 'plans.php', 'label' => 'Planos'],
+                ['href' => 'subscriptions.php', 'label' => 'Mensalidades'],
+            ]],
+            ['label' => 'Atividades', 'links' => [
+                ['href' => 'schedule.php', 'label' => 'Agenda'],
+                ['href' => 'files.php', 'label' => 'Arquivos'],
+            ]],
+            ['label' => 'Sistema', 'links' => [
+                ['href' => 'smtp-settings.php', 'label' => 'SMTP'],
+                ['href' => 'backups.php', 'label' => 'Backups'],
+                ['href' => 'db-sync.php', 'label' => 'Sincronizar banco'],
+            ]],
+        ];
+    } else {
+        $managementLinks = [];
+        if (has_permission('manage_users') || $loggedUser['role'] === 'administrador') {
+            $managementLinks[] = ['href' => 'users.php', 'label' => 'Usuários'];
+        }
+        if (has_permission('manage_users')) {
+            $managementLinks[] = ['href' => 'members.php', 'label' => 'Membros'];
+        }
+        if ($managementLinks) {
+            $desktopNavGroups[] = ['label' => 'Gestão', 'links' => $managementLinks];
+        }
+
+        $financeLinks = [];
+        if (in_array($loggedUser['role'], ['administrador', 'financeiro'], true)) {
+            $financeLinks[] = ['href' => 'subscriptions.php', 'label' => 'Plano e mensalidades'];
+        }
+        if (has_permission('manage_financial')) {
+            $financeLinks[] = ['href' => 'billing.php', 'label' => 'Cobranças'];
+        }
+        $financeLinks[] = ['href' => 'payments.php', 'label' => $isMemberApp ? 'Cobranças e comprovantes' : 'Pagamentos'];
+        if (has_permission('manage_financial')) {
+            $financeLinks[] = ['href' => 'financial-reset.php', 'label' => 'Reset financeiro'];
+        }
+        $desktopNavGroups[] = ['label' => 'Financeiro', 'links' => $financeLinks];
+
+        $activityLinks = [];
+        if (choir_has_plan_feature($loggedUser['choir_id'], 'schedule')) {
+            $activityLinks[] = ['href' => 'schedule.php', 'label' => 'Agenda'];
+        }
+        if (choir_has_plan_feature($loggedUser['choir_id'], 'files')) {
+            $activityLinks[] = ['href' => 'files.php', 'label' => 'Arquivos'];
+        }
+        if ($activityLinks) {
+            $desktopNavGroups[] = ['label' => 'Atividades', 'links' => $activityLinks];
+        }
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR" class="">
@@ -121,6 +181,8 @@ $currentPage = basename($_SERVER['PHP_SELF']);
         .metro-tile { transition: transform .15s ease, box-shadow .15s ease, filter .15s ease; }
         .metro-tile:hover { transform: translateY(-2px); box-shadow: 0 10px 24px -8px rgba(0,0,0,.35); }
         .metro-tile:active { transform: scale(.97); filter: brightness(.95); }
+        .desktop-nav-group summary::-webkit-details-marker { display: none; }
+        .desktop-nav-group[open] summary svg { transform: rotate(180deg); }
     </style>
     
     <script>
@@ -222,52 +284,23 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                         <?php endif; ?>
                     </a>
                     
-                    <!-- Links Desktop -->
-                    <nav class="hidden lg:flex items-center ml-10 space-x-4">
-                        <a href="dashboard.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Dashboard</a>
-                        
-                        <?php if (is_superadmin()): ?>
-                            <a href="choirs.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Corais</a>
-                            <a href="plans.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Planos</a>
-                            <a href="subscriptions.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Mensalidades</a>
-                            <a href="users.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Usuários</a>
-                            <a href="members.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Membros</a>
-                            <a href="smtp-settings.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">SMTP</a>
-                            <a href="backups.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Backups</a>
-                            <a href="db-sync.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">DB Sync</a>
-                            <a href="schedule.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Agenda</a>
-                            <a href="files.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Arquivos</a>
-                        <?php else: ?>
-                            <?php if (in_array($loggedUser['role'], ['administrador', 'financeiro'], true)): ?>
-                                <a href="subscriptions.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Plano e mensalidades</a>
-                            <?php endif; ?>
-                            <?php if (has_permission('manage_users') || $loggedUser['role'] === 'administrador'): ?>
-                                <a href="users.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Usuários</a>
-                            <?php endif; ?>
-                            
-                            <?php if (has_permission('manage_users')): ?>
-                                <a href="members.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Membros</a>
-                            <?php endif; ?>
-                            
-                            <?php if (has_permission('manage_financial')): ?>
-                                <a href="billing.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Cobranças</a>
-                            <?php endif; ?>
-                            
-                            <!-- Pagamentos / Comprovantes -->
-                            <?php if ($loggedUser['role'] === 'membro'): ?>
-                                <a href="payments.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Cobranças & Comprovantes</a>
-                            <?php else: ?>
-                                <a href="payments.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Pagamentos</a>
-                            <?php endif; ?>
-                            
-                            <!-- Agenda e Arquivos para todos os membros e equipe -->
-                            <?php if (choir_has_plan_feature($loggedUser['choir_id'], 'schedule')): ?><a href="schedule.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Agenda</a><?php endif; ?>
-                            <?php if (choir_has_plan_feature($loggedUser['choir_id'], 'files')): ?><a href="files.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Arquivos</a><?php endif; ?>
-                            
-                            <?php if (has_permission('manage_financial')): ?>
-                                <a href="financial-reset.php" class="px-3 py-2 rounded-md text-sm font-medium text-rose-500 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300 transition-colors" title="Reset Financeiro">🗑️ Reset</a>
-                            <?php endif; ?>
-                        <?php endif; ?>
+                    <!-- Navegação desktop agrupada por área -->
+                    <nav class="hidden lg:flex items-center ml-8 gap-1" aria-label="Navegação principal">
+                        <a href="dashboard.php" <?= $currentPage === 'dashboard.php' ? 'aria-current="page"' : '' ?> class="px-3 py-2 rounded-lg text-sm font-medium transition-colors <?= $currentPage === 'dashboard.php' ? 'bg-coral-50 text-coral-600 dark:bg-coral-500/10 dark:text-coral-400' : 'text-slate-700 hover:bg-slate-100 hover:text-coral-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-coral-400' ?>">Dashboard</a>
+                        <?php foreach ($desktopNavGroups as $group): ?>
+                            <?php $groupIsActive = in_array($currentPage, array_column($group['links'], 'href'), true); ?>
+                            <details class="desktop-nav-group relative">
+                                <summary class="flex cursor-pointer list-none items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-coral-500 <?= $groupIsActive ? 'bg-coral-50 text-coral-600 dark:bg-coral-500/10 dark:text-coral-400' : 'text-slate-700 hover:bg-slate-100 hover:text-coral-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-coral-400' ?>">
+                                    <?= htmlspecialchars($group['label']) ?>
+                                    <svg class="h-3.5 w-3.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6" /></svg>
+                                </summary>
+                                <div class="desktop-nav-panel absolute left-0 top-full z-50 mt-2 min-w-[210px] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-800">
+                                    <?php foreach ($group['links'] as $link): ?>
+                                        <a href="<?= htmlspecialchars($link['href']) ?>" <?= $currentPage === $link['href'] ? 'aria-current="page"' : '' ?> class="block rounded-lg px-3 py-2 text-sm transition-colors <?= $currentPage === $link['href'] ? 'bg-coral-50 font-semibold text-coral-600 dark:bg-coral-500/10 dark:text-coral-400' : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700' ?>"><?= htmlspecialchars($link['label']) ?></a>
+                                    <?php endforeach; ?>
+                                </div>
+                            </details>
+                        <?php endforeach; ?>
                     </nav>
                 </div>
                 
@@ -333,6 +366,28 @@ $currentPage = basename($_SERVER['PHP_SELF']);
             </div>
         </div>
     </header>
+
+    <script>
+        document.querySelectorAll('.desktop-nav-group').forEach(group => {
+            group.addEventListener('toggle', () => {
+                if (group.open) {
+                    document.querySelectorAll('.desktop-nav-group').forEach(other => {
+                        if (other !== group) other.open = false;
+                    });
+                }
+            });
+        });
+        document.addEventListener('click', event => {
+            if (!event.target.closest('.desktop-nav-group')) {
+                document.querySelectorAll('.desktop-nav-group').forEach(group => { group.open = false; });
+            }
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                document.querySelectorAll('.desktop-nav-group').forEach(group => { group.open = false; });
+            }
+        });
+    </script>
 
     <!-- Mobile Sidebar / Drawer (Colapsável) -->
     <?php if (!$isMemberApp): ?>
