@@ -16,6 +16,57 @@ $error = null;
 $success = null;
 $action = $_GET['action'] ?? 'list';
 $edit_id = intval($_GET['id'] ?? 0);
+if (empty($_SESSION['members_bulk_csrf'])) {
+    $_SESSION['members_bulk_csrf'] = bin2hex(random_bytes(16));
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'bulk_delete') {
+    $rawIds = $_POST['member_ids'] ?? [];
+    $choirId = is_superadmin() ? (int)($_POST['choir_id'] ?? 0) : (int)$loggedUser['choir_id'];
+    $ids = [];
+    if (is_array($rawIds)) {
+        foreach ($rawIds as $rawId) {
+            if (!is_scalar($rawId) || !ctype_digit((string)$rawId) || (int)$rawId <= 0) {
+                $ids = [];
+                break;
+            }
+            $ids[] = (int)$rawId;
+        }
+    }
+    $ids = array_values(array_unique($ids));
+
+    if (!hash_equals($_SESSION['members_bulk_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        set_flash_message('error', 'Sessão expirada. Atualize a página e tente novamente.');
+    } elseif ($choirId <= 0 || !is_array($rawIds) || count($rawIds) > 1000 || count($ids) === 0 || count($ids) > 1000) {
+        set_flash_message('error', 'Selecione um coral e entre 1 e 1.000 membros para excluir.');
+    } elseif (in_array((int)$loggedUser['id'], $ids, true)) {
+        set_flash_message('error', 'Você não pode excluir sua própria conta.');
+    } else {
+        try {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare("SELECT id FROM users WHERE choir_id = ? AND role = 'membro' AND id IN ($placeholders) FOR UPDATE");
+            $stmt->execute(array_merge([$choirId], $ids));
+            $matched = $stmt->fetchAll(PDO::FETCH_COLUMN);
+            if (count($matched) !== count($ids)) {
+                $pdo->rollBack();
+                set_flash_message('error', 'A seleção contém membros de outro coral ou cadastros inexistentes. Nenhum membro foi excluído.');
+            } else {
+                $stmt = $pdo->prepare("DELETE FROM users WHERE choir_id = ? AND role = 'membro' AND id IN ($placeholders)");
+                $stmt->execute(array_merge([$choirId], $ids));
+                $deleted = $stmt->rowCount();
+                $pdo->commit();
+                set_flash_message('success', "$deleted membro(s) excluído(s) deste coral. As cobranças e o histórico vinculados também foram removidos.");
+            }
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('Falha na exclusão em lote de membros: ' . $e->getMessage());
+            set_flash_message('error', 'Não foi possível excluir os membros selecionados.');
+        }
+    }
+    header('Location: members.php' . (is_superadmin() && $choirId > 0 ? '?choir_id=' . $choirId : ''));
+    exit;
+}
 
 function notify_member_registration_approved(PDO $pdo, $memberId) {
     try {
@@ -655,7 +706,7 @@ if (is_superadmin()) {
 }
 
 // Inserir / Editar
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['new', 'edit'], true)) {
     $name = trim($_POST['name'] ?? '');
     $email = trim($_POST['email'] ?? '');
     $phone = trim($_POST['phone'] ?? '');
@@ -880,6 +931,8 @@ if ($show_all) {
     $offset = ($page - 1) * $limit;
 }
 $search = trim($_GET['search'] ?? '');
+$filter_choir_id = is_superadmin() ? max(0, (int)($_GET['choir_id'] ?? 0)) : (int)$loggedUser['choir_id'];
+$choir_query = is_superadmin() && $filter_choir_id > 0 ? '&choir_id=' . $filter_choir_id : '';
 
 if ($action === 'list') {
     try {
@@ -889,6 +942,9 @@ if ($action === 'list') {
         if (!is_superadmin()) {
             $where_clauses[] = "u.choir_id = :logged_choir_id";
             $params[':logged_choir_id'] = $loggedUser['choir_id'];
+        } elseif ($filter_choir_id > 0) {
+            $where_clauses[] = "u.choir_id = :filter_choir_id";
+            $params[':filter_choir_id'] = $filter_choir_id;
         }
         
         if (!empty($search)) {
@@ -941,13 +997,13 @@ require_once __DIR__ . '/layout_header.php';
         <!-- Ações no Desktop (telas médias e grandes) -->
         <div class="hidden md:flex items-center gap-2 flex-wrap justify-end">
             <?php if ($show_all): ?>
-                <a href="members.php?limit=15<?= !empty($search) ? '&search=' . urlencode($search) : '' ?>" 
+                <a href="members.php?limit=15<?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $choir_query ?>"
                    class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-white font-semibold rounded-lg text-xs transition-all flex items-center gap-1.5"
                    title="Voltar para exibição paginada (15 por página)">
                     <span>📄</span> <span>Paginar (15 p/ pág.)</span>
                 </a>
             <?php else: ?>
-                <a href="members.php?limit=all<?= !empty($search) ? '&search=' . urlencode($search) : '' ?>" 
+                <a href="members.php?limit=all<?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $choir_query ?>"
                    class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-xs shadow-sm transition-all flex items-center gap-1.5"
                    title="Exibir todos os cantores em uma única lista sem paginação (para embarque)">
                     <span>👁️</span> <span>Ver Todos (Sem Paginação)</span>
@@ -958,7 +1014,7 @@ require_once __DIR__ . '/layout_header.php';
                     title="Emitir Lista de Embarque em PDF dos cantores assinalados">
                 <span>🚌</span> <span>Lista de Embarque (PDF)</span>
             </button>
-            <a href="members.php?action=export" 
+            <a href="members.php?action=export<?= $choir_query ?>"
                class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs shadow-sm transition-all flex items-center gap-1.5"
                title="Exportar cantores atuais para planilha Excel/CSV">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1010,7 +1066,7 @@ require_once __DIR__ . '/layout_header.php';
                     
                     <div class="py-1">
                         <?php if ($show_all): ?>
-                            <a href="members.php?limit=15<?= !empty($search) ? '&search=' . urlencode($search) : '' ?>" 
+                            <a href="members.php?limit=15<?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $choir_query ?>"
                                class="flex items-center gap-2.5 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
                                 <span class="text-sm">📄</span>
                                 <div>
@@ -1019,7 +1075,7 @@ require_once __DIR__ . '/layout_header.php';
                                 </div>
                             </a>
                         <?php else: ?>
-                            <a href="members.php?limit=all<?= !empty($search) ? '&search=' . urlencode($search) : '' ?>" 
+                            <a href="members.php?limit=all<?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $choir_query ?>"
                                class="flex items-center gap-2.5 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
                                 <span class="text-sm">👁️</span>
                                 <div>
@@ -1041,7 +1097,7 @@ require_once __DIR__ . '/layout_header.php';
                     </div>
 
                     <div class="py-1">
-                        <a href="members.php?action=export" 
+                        <a href="members.php?action=export<?= $choir_query ?>"
                            class="flex items-center gap-2.5 px-3.5 py-2.5 text-xs text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/20 transition-colors">
                             <span class="text-sm">📊</span>
                             <div>
@@ -1347,6 +1403,17 @@ require_once __DIR__ . '/layout_header.php';
                        class="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-coral-500 dark:text-white transition-all">
                 <span class="absolute left-3.5 top-3.5 text-slate-400 dark:text-slate-500 text-sm">🔍</span>
             </div>
+            <?php if (is_superadmin()): ?>
+                <label class="w-full sm:w-auto text-xs font-semibold text-slate-600 dark:text-slate-300" for="filter_choir_id">
+                    Coral
+                    <select name="choir_id" id="filter_choir_id" onchange="this.form.submit()" class="mt-1 w-full min-w-[170px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                        <option value="">Todos os corais</option>
+                        <?php foreach ($choirs as $c): ?>
+                            <option value="<?= (int)$c['id'] ?>" <?= $filter_choir_id === (int)$c['id'] ? 'selected' : '' ?>><?= htmlspecialchars($c['name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+            <?php endif; ?>
             
             <div class="flex items-center gap-2 w-full sm:w-auto justify-end">
                 <div class="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
@@ -1358,7 +1425,7 @@ require_once __DIR__ . '/layout_header.php';
                         <option value="all" <?= $show_all ? 'selected' : '' ?>>Todos (Sem Paginação)</option>
                     </select>
                 </div>
-                <?php if (!empty($search) || $show_all): ?>
+                <?php if (!empty($search) || $show_all || (is_superadmin() && $filter_choir_id > 0)): ?>
                     <a href="members.php" 
                        class="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-white font-semibold text-xs rounded-lg transition-colors">
                         Limpar
@@ -1370,20 +1437,23 @@ require_once __DIR__ . '/layout_header.php';
                 </button>
             </div>
         </form>
+        <p class="mt-3 text-xs text-slate-500 dark:text-slate-400">Para selecionar membros de várias páginas, escolha “Todos (Sem Paginação)” e use a caixa no cabeçalho da tabela. A exclusão aceita até 1.000 membros por vez.</p>
     </div>
 
-    <!-- Barra de Ação Flutuante para Lista de Embarque -->
+    <!-- Ações para os membros selecionados na tabela -->
     <div id="boarding_action_bar" class="hidden mb-4 p-3.5 rounded-xl bg-gradient-to-r from-rose-500 to-coral-600 text-white shadow-md flex flex-col sm:flex-row items-center justify-between gap-3 transition-all">
         <div class="flex items-center gap-2 text-xs md:text-sm font-bold">
-            <span>🚌</span>
-            <span>Lista de Embarque: <strong id="selected_count_badge" class="bg-white/20 px-2 py-0.5 rounded-md text-white">0</strong> cantor(es) assinalado(s)</span>
+            <span>Selecionados: <strong id="selected_count_badge" class="bg-white/20 px-2 py-0.5 rounded-md text-white">0</strong> cantor(es)</span>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center justify-center gap-2">
             <button type="button" onclick="deselectAllMembers()" class="px-3 py-1.5 bg-white/20 hover:bg-white/30 text-white font-bold rounded-lg text-xs transition-all">
                 Desmarcar Todos
             </button>
             <button type="button" onclick="submitBoardingForm()" class="px-4 py-1.5 bg-white text-rose-600 hover:bg-rose-50 font-extrabold rounded-lg text-xs shadow transition-all flex items-center gap-1.5">
                 📄 Emitir Lista de Embarque (PDF)
+            </button>
+            <button type="button" onclick="submitBulkDelete()" class="px-4 py-1.5 bg-red-900 hover:bg-red-950 text-white font-extrabold rounded-lg text-xs shadow transition-all">
+                Excluir selecionados
             </button>
         </div>
     </div>
@@ -1400,7 +1470,7 @@ require_once __DIR__ . '/layout_header.php';
                         <thead class="bg-slate-50 dark:bg-slate-900/60">
                             <tr>
                                 <th class="px-4 py-3 text-center text-xs font-semibold text-slate-500 uppercase tracking-wider w-10">
-                                    <input type="checkbox" id="select_all_members_cb" onchange="toggleSelectAllMembers(this)" class="w-4 h-4 rounded text-coral-500 border-slate-300 focus:ring-coral-500 dark:bg-slate-900 dark:border-slate-700 cursor-pointer" title="Assinalar / Desmarcar Todos">
+                                    <input type="checkbox" id="select_all_members_cb" onchange="toggleSelectAllMembers(this)" class="w-4 h-4 rounded text-coral-500 border-slate-300 focus:ring-coral-500 dark:bg-slate-900 dark:border-slate-700 cursor-pointer" title="Assinalar / Desmarcar os membros desta página">
                                 </th>
                                 <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Cantor</th>
                                 <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Contato / Naipe</th>
@@ -1414,7 +1484,7 @@ require_once __DIR__ . '/layout_header.php';
                             <?php foreach ($members as $m): ?>
                                 <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                                     <td class="px-4 py-4 whitespace-nowrap text-center">
-                                        <input type="checkbox" name="member_ids[]" value="<?= $m['id'] ?>" onchange="updateBoardingBar()" class="member-select-cb w-4 h-4 rounded text-coral-500 border-slate-300 focus:ring-coral-500 dark:bg-slate-900 dark:border-slate-700 cursor-pointer">
+                                        <input type="checkbox" name="member_ids[]" value="<?= $m['id'] ?>" data-choir-id="<?= (int)$m['choir_id'] ?>" onchange="updateBoardingBar()" class="member-select-cb w-4 h-4 rounded text-coral-500 border-slate-300 focus:ring-coral-500 dark:bg-slate-900 dark:border-slate-700 cursor-pointer">
                                     </td>
                                     <td class="px-6 py-4 whitespace-nowrap text-sm font-semibold text-slate-800 dark:text-white">
                                         <div class="flex items-center gap-1.5 flex-wrap">
@@ -1488,6 +1558,11 @@ require_once __DIR__ . '/layout_header.php';
             <?php endif; ?>
         </div>
     </form>
+    <form id="bulk_delete_form" action="members.php?action=bulk_delete" method="POST" class="hidden">
+        <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['members_bulk_csrf']) ?>">
+        <input type="hidden" name="choir_id" value="<?= $filter_choir_id ?>">
+        <div id="bulk_delete_ids"></div>
+    </form>
             
             <!-- Paginação -->
             <?php if ($show_all): ?>
@@ -1496,7 +1571,7 @@ require_once __DIR__ . '/layout_header.php';
                         Exibindo <span class="font-bold text-slate-700 dark:text-slate-300"><?= count($members) ?></span> cantores na mesma tela (sem paginação).
                     </div>
                     <div>
-                        <a href="members.php?limit=15<?= !empty($search) ? '&search=' . urlencode($search) : '' ?>" class="text-coral-500 hover:text-coral-600 font-bold">
+                        <a href="members.php?limit=15<?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $choir_query ?>" class="text-coral-500 hover:text-coral-600 font-bold">
                             Reativar Paginação (15 por pág.)
                         </a>
                     </div>
@@ -1515,7 +1590,7 @@ require_once __DIR__ . '/layout_header.php';
                     <div class="flex items-center gap-1.5 flex-wrap justify-center">
                         <!-- Botão Anterior -->
                         <?php if ($page > 1): ?>
-                            <a href="members.php?page=<?= $page - 1 ?><?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $limit_param != '15' ? '&limit=' . urlencode($limit_param) : '' ?>" 
+                            <a href="members.php?page=<?= $page - 1 ?><?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $limit_param != '15' ? '&limit=' . urlencode($limit_param) : '' ?><?= $choir_query ?>"
                                class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold transition-all text-slate-600 dark:text-slate-300">
                                 Anterior
                             </a>
@@ -1536,7 +1611,7 @@ require_once __DIR__ . '/layout_header.php';
                                         <?= $i ?>
                                     </span>
                         <?php   else: ?>
-                                    <a href="members.php?page=<?= $i ?><?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $limit_param != '15' ? '&limit=' . urlencode($limit_param) : '' ?>" 
+                                    <a href="members.php?page=<?= $i ?><?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $limit_param != '15' ? '&limit=' . urlencode($limit_param) : '' ?><?= $choir_query ?>"
                                        class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold transition-all">
                                         <?= $i ?>
                                     </a>
@@ -1552,7 +1627,7 @@ require_once __DIR__ . '/layout_header.php';
                         
                         <!-- Botão Próximo -->
                         <?php if ($page < $total_pages): ?>
-                            <a href="members.php?page=<?= $page + 1 ?><?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $limit_param != '15' ? '&limit=' . urlencode($limit_param) : '' ?>" 
+                            <a href="members.php?page=<?= $page + 1 ?><?= !empty($search) ? '&search=' . urlencode($search) : '' ?><?= $limit_param != '15' ? '&limit=' . urlencode($limit_param) : '' ?><?= $choir_query ?>"
                                class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold transition-all text-slate-600 dark:text-slate-300">
                                 Próxima
                             </a>
@@ -1788,9 +1863,15 @@ function deselectAllMembers() {
 
 function updateBoardingBar() {
     const checked = document.querySelectorAll('.member-select-cb:checked');
+    const all = document.querySelectorAll('.member-select-cb');
+    const master = document.getElementById('select_all_members_cb');
     const bar = document.getElementById('boarding_action_bar');
     const badge = document.getElementById('selected_count_badge');
     const count = checked.length;
+    if (master) {
+        master.checked = all.length > 0 && count === all.length;
+        master.indeterminate = count > 0 && count < all.length;
+    }
     
     if (badge) badge.innerText = count;
     if (bar) {
@@ -1800,6 +1881,36 @@ function updateBoardingBar() {
             bar.classList.add('hidden');
         }
     }
+}
+
+function submitBulkDelete() {
+    const checked = Array.from(document.querySelectorAll('.member-select-cb:checked'));
+    if (checked.length === 0) {
+        alert('Selecione pelo menos um membro para excluir.');
+        return;
+    }
+    if (checked.length > 1000) {
+        alert('Selecione no máximo 1.000 membros por exclusão.');
+        return;
+    }
+    const form = document.getElementById('bulk_delete_form');
+    const choirId = form.elements['choir_id'].value;
+    if (!choirId || checked.some(cb => cb.dataset.choirId !== choirId)) {
+        alert('Filtre a lista por um único coral antes de excluir os membros selecionados.');
+        return;
+    }
+    if (!confirm(`Excluir permanentemente ${checked.length} membro(s) deste coral? As cobranças e o histórico vinculados também serão apagados.`)) return;
+
+    const container = document.getElementById('bulk_delete_ids');
+    container.replaceChildren();
+    checked.forEach(cb => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'member_ids[]';
+        input.value = cb.value;
+        container.appendChild(input);
+    });
+    form.submit();
 }
 
 function submitBoardingForm() {
