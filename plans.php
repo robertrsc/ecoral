@@ -34,7 +34,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (($_POST['action'] ?? '') === 'save') {
         $name = trim($_POST['name'] ?? '');
         $maxMembers = filter_var($_POST['max_members'] ?? null, FILTER_VALIDATE_INT);
-        $priceInput = str_replace(',', '.', trim((string)($_POST['monthly_price'] ?? '')));
+        $priceInput = trim((string)($_POST['monthly_price'] ?? ''));
+        if (preg_match('/^\d{1,3}(?:\.\d{3})+,\d{2}$/', $priceInput)) {
+            $priceInput = str_replace('.', '', $priceInput);
+        }
+        $priceInput = str_replace(',', '.', $priceInput);
         $monthlyPrice = preg_match('/^\d{1,8}(?:\.\d{1,2})?$/', $priceInput) ? (float)$priceInput : 0;
         $hasSchedule = isset($_POST['has_schedule']) ? 1 : 0;
         $hasFiles = isset($_POST['has_files']) ? 1 : 0;
@@ -43,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Informe um nome de até 100 caracteres, limite de pelo menos 1 membro e mensalidade maior que zero.';
         } else {
             try {
+                $pdo->beginTransaction();
                 if ($id > 0) {
                     // Preserve o preço das mensalidades já devidas antes de alterar o plano.
                     generate_plan_invoices($pdo);
@@ -66,13 +71,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $stmt->execute([$name, $maxMembers, $monthlyPrice, $hasSchedule, $hasFiles]);
                 }
                 generate_plan_invoices($pdo);
+                $pdo->commit();
                 set_flash_message('success', 'Plano salvo com sucesso.');
                 header('Location: plans.php');
                 exit;
             } catch (DomainException $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
                 $error = $e->getMessage();
             } catch (PDOException $e) {
-                $error = 'Não foi possível salvar o plano. Verifique se o nome já existe e se o banco foi sincronizado.';
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                error_log('Falha ao salvar plano: ' . $e->getMessage());
+                $error = $e->getCode() === '23000'
+                    ? 'Já existe um plano com este nome.'
+                    : 'Não foi possível salvar o plano. Tente novamente ou verifique a sincronização do banco.';
             }
         }
     }
@@ -91,6 +102,19 @@ try {
 } catch (PDOException $e) {
     $error = 'Sincronize o banco de dados antes de gerenciar planos.';
 }
+$formPlan = $editPlan ?: [];
+if ($error && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save') {
+    $formPlan = array_merge($formPlan, $_POST);
+    $formPlan['has_schedule'] = isset($_POST['has_schedule']) ? 1 : 0;
+    $formPlan['has_files'] = isset($_POST['has_files']) ? 1 : 0;
+}
+$formPrice = trim((string)($formPlan['monthly_price'] ?? ''));
+if (preg_match('/^\d{1,3}(?:\.\d{3})+,\d{2}$/', $formPrice)) {
+    $formPrice = str_replace('.', '', $formPrice);
+}
+$formPrice = str_replace(',', '.', $formPrice);
+$formPriceValid = (bool)preg_match('/^\d{1,8}(?:\.\d{1,2})?$/', $formPrice);
+$formPriceDisplay = $formPriceValid ? number_format((float)$formPrice, 2, ',', '.') : (string)($formPlan['monthly_price'] ?? '');
 
 require_once __DIR__ . '/layout_header.php';
 ?>
@@ -106,23 +130,23 @@ require_once __DIR__ . '/layout_header.php';
         <div class="rounded-lg bg-red-100 p-3 text-sm text-red-800"><?= htmlspecialchars($error) ?></div>
     <?php endif; ?>
     <div class="grid gap-6 lg:grid-cols-3">
-        <form action="plans.php" method="POST" class="lg:col-span-1 space-y-4 rounded-2xl bg-white dark:bg-slate-800 p-6 shadow-sm">
+        <form action="plans.php<?= $editPlan ? '?action=edit&id=' . (int)$editPlan['id'] : '' ?>" method="POST" class="lg:col-span-1 space-y-4 rounded-2xl bg-white dark:bg-slate-800 p-6 shadow-sm">
             <h2 class="font-bold text-slate-900 dark:text-white"><?= $editPlan ? 'Editar plano' : 'Novo plano' ?></h2>
             <input type="hidden" name="action" value="save">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['plans_csrf']) ?>">
-            <input type="hidden" name="id" value="<?= (int)($editPlan['id'] ?? 0) ?>">
+            <input type="hidden" name="id" value="<?= (int)($formPlan['id'] ?? 0) ?>">
             <label class="block text-sm">Nome
-                <input required maxlength="100" name="name" value="<?= htmlspecialchars($editPlan['name'] ?? '') ?>" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-900 dark:border-slate-700">
+                <input required maxlength="100" name="name" value="<?= htmlspecialchars($formPlan['name'] ?? '') ?>" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-900 dark:border-slate-700">
             </label>
             <label class="block text-sm">Máximo de membros
-                <input required type="number" min="1" name="max_members" value="<?= htmlspecialchars((string)($editPlan['max_members'] ?? '')) ?>" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-900 dark:border-slate-700">
+                <input required type="number" min="1" name="max_members" value="<?= htmlspecialchars((string)($formPlan['max_members'] ?? '')) ?>" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-900 dark:border-slate-700">
             </label>
             <label class="block text-sm">Mensalidade (R$)
-                <input required type="number" min="0.01" max="99999999.99" step="0.01" name="monthly_price" value="<?= htmlspecialchars((string)($editPlan['monthly_price'] ?? '')) ?>" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-900 dark:border-slate-700">
+                <input required type="text" inputmode="decimal" name="monthly_price" data-currency-mask data-initial-value="<?= $formPriceValid ? htmlspecialchars($formPrice) : '' ?>" value="<?= htmlspecialchars($formPriceDisplay) ?>" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-900 dark:border-slate-700" placeholder="79,90">
             </label>
             <p class="text-xs text-slate-500">O limite inclui membros ativos e cadastros pendentes. Equipe administrativa não entra na contagem.</p>
-            <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="has_schedule" value="1" <?= !empty($editPlan['has_schedule']) ? 'checked' : '' ?>> Agenda</label>
-            <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="has_files" value="1" <?= !empty($editPlan['has_files']) ? 'checked' : '' ?>> Arquivos</label>
+            <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="has_schedule" value="1" <?= !empty($formPlan['has_schedule']) ? 'checked' : '' ?>> Agenda</label>
+            <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="has_files" value="1" <?= !empty($formPlan['has_files']) ? 'checked' : '' ?>> Arquivos</label>
             <button class="w-full rounded-lg bg-coral-500 px-4 py-2 font-semibold text-white">Salvar plano</button>
             <?php if ($editPlan): ?><a class="block text-center text-sm text-slate-500" href="plans.php">Cancelar edição</a><?php endif; ?>
         </form>
