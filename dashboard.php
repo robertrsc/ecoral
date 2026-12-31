@@ -98,6 +98,13 @@ if (isset($_GET['ajax_action']) && $_GET['ajax_action'] === 'get_billing_history
     exit;
 }
 
+require_once __DIR__ . '/plan_billing.php';
+try {
+    generate_plan_invoices($pdo, is_superadmin() ? null : (int)$loggedUser['choir_id']);
+} catch (PDOException $e) {
+    // O painel continua acessível antes da sincronização da estrutura de assinaturas.
+    error_log('Falha ao gerar mensalidades dos planos: ' . $e->getMessage());
+}
 require_once __DIR__ . '/layout_header.php';
 
 $user = get_logged_user();

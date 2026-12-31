@@ -2,6 +2,8 @@
 // choirs.php
 require_once __DIR__ . '/config.php';
 require_role('superadmin'); // Apenas superadmin cadastrar novos corais
+require_once __DIR__ . '/plan_billing.php';
+if (empty($_SESSION['choirs_csrf'])) $_SESSION['choirs_csrf'] = bin2hex(random_bytes(16));
 
 $error = null;
 $success = null;
@@ -9,7 +11,7 @@ $action = $_GET['action'] ?? 'list';
 $edit_id = intval($_GET['id'] ?? 0);
 $availablePlans = [];
 try {
-    $availablePlans = $pdo->query('SELECT id, name, max_members, has_schedule, has_files FROM plans ORDER BY max_members, name')->fetchAll();
+    $availablePlans = $pdo->query('SELECT id, name, max_members, monthly_price, has_schedule, has_files FROM plans ORDER BY max_members, name')->fetchAll();
 } catch (PDOException $e) {
     // A tela de sincronização criará a tabela na primeira instalação.
 }
@@ -18,9 +20,13 @@ $planLimits = array_column($availablePlans, 'max_members', 'id');
 
 // Inserir / Atualizar
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!hash_equals($_SESSION['choirs_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        $error = 'Sessão expirada. Atualize a página e tente novamente.';
+    }
     $name = trim($_POST['name'] ?? '');
     $description = trim($_POST['description'] ?? '');
     $planId = (int)($_POST['plan_id'] ?? 0);
+    $billingExempt = isset($_POST['billing_exempt']) ? 1 : 0;
     
     $logo_filename = null;
     if ($action === 'edit' && $edit_id > 0) {
@@ -30,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     
     // Processar upload de logo
-    if (isset($_FILES['logo_file']) && $_FILES['logo_file']['error'] === UPLOAD_ERR_OK) {
+    if (!$error && isset($_FILES['logo_file']) && $_FILES['logo_file']['error'] === UPLOAD_ERR_OK) {
         $fileInfo = $_FILES['logo_file'];
         $ext = strtolower(pathinfo($fileInfo['name'], PATHINFO_EXTENSION));
         if (in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'svg'])) {
@@ -55,7 +61,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     
     $code = strtoupper(trim($_POST['code'] ?? ''));
-    if ($planId > 0 && !isset($planNames[$planId])) {
+    if ($error) {
+        // A sessão inválida impede qualquer gravação.
+    } elseif ($planId > 0 && !isset($planNames[$planId])) {
         $error = 'Selecione um plano válido.';
     } elseif ($action === 'new' && $availablePlans && $planId === 0) {
         $error = 'Selecione um plano para o novo coral.';
@@ -99,14 +107,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$error) {
         try {
             if ($action === 'new') {
-                $stmt = $pdo->prepare("INSERT INTO choirs (name, code, description, logo, plan_id) VALUES (?, ?, ?, ?, ?)");
-                $stmt->execute([$name, $code, $description, $logo_filename, $planId ?: null]);
+                $stmt = $pdo->prepare("INSERT INTO choirs (name, code, description, logo, plan_id, billing_exempt, billing_start_month) VALUES (?, ?, ?, ?, ?, ?, IF(? IS NULL, NULL, DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')))");
+                $stmt->execute([$name, $code, $description, $logo_filename, $planId ?: null, $billingExempt, $planId ?: null]);
+                generate_plan_invoices($pdo, (int)$pdo->lastInsertId());
                 set_flash_message('success', "Coral '$name' cadastrado com sucesso.");
                 header("Location: choirs.php");
                 exit;
             } elseif ($action === 'edit' && $edit_id > 0) {
-                $stmt = $pdo->prepare("UPDATE choirs SET name = ?, code = ?, description = ?, logo = ?, plan_id = ? WHERE id = ?");
-                $stmt->execute([$name, $code, $description, $logo_filename, $planId ?: null, $edit_id]);
+                generate_plan_invoices($pdo, $edit_id);
+                $stmt = $pdo->prepare("UPDATE choirs SET name = ?, code = ?, description = ?, logo = ?, billing_start_month = IF(plan_id IS NULL AND ? IS NOT NULL, DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), billing_start_month), plan_id = ?, billing_exempt = ? WHERE id = ?");
+                $stmt->execute([$name, $code, $description, $logo_filename, $planId ?: null, $planId ?: null, $billingExempt, $edit_id]);
+                if ($billingExempt) {
+                    $stmt = $pdo->prepare("UPDATE plan_invoices SET status = 'waived', amount = 0.00 WHERE choir_id = ? AND reference_month = DATE_FORMAT(CURRENT_DATE, '%Y-%m-01') AND status = 'open'");
+                    $stmt->execute([$edit_id]);
+                }
+                generate_plan_invoices($pdo, $edit_id);
                 set_flash_message('success', "Coral '$name' atualizado com sucesso.");
                 header("Location: choirs.php");
                 exit;
@@ -210,6 +225,7 @@ require_once __DIR__ . '/layout_header.php';
         </h2>
         
         <form action="choirs.php?action=<?= $action ?><?= $action === 'edit' ? '&id=' . $edit_id : '' ?>" method="POST" enctype="multipart/form-data" class="space-y-4">
+            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['choirs_csrf']) ?>">
             <div>
                 <label for="name" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Nome do Coral *</label>
                 <input type="text" name="name" id="name" required value="<?= htmlspecialchars($choir_data['name'] ?? '') ?>"
@@ -237,11 +253,16 @@ require_once __DIR__ . '/layout_header.php';
                 <select name="plan_id" id="plan_id" <?= $action === 'new' && $availablePlans ? 'required' : '' ?> class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg dark:text-white">
                     <option value=""><?= $action === 'edit' ? 'Sem plano (condições anteriores)' : 'Selecione um plano' ?></option>
                     <?php foreach ($availablePlans as $plan): ?>
-                        <option value="<?= (int)$plan['id'] ?>" <?= (int)($choir_data['plan_id'] ?? 0) === (int)$plan['id'] ? 'selected' : '' ?>><?= htmlspecialchars($plan['name']) ?> — até <?= (int)$plan['max_members'] ?> membros<?= $plan['has_schedule'] ? ', Agenda' : '' ?><?= $plan['has_files'] ? ', Arquivos' : '' ?></option>
+                        <option value="<?= (int)$plan['id'] ?>" <?= (int)($choir_data['plan_id'] ?? 0) === (int)$plan['id'] ? 'selected' : '' ?>><?= htmlspecialchars($plan['name']) ?> — R$ <?= number_format((float)$plan['monthly_price'], 2, ',', '.') ?>/mês, até <?= (int)$plan['max_members'] ?> membros<?= $plan['has_schedule'] ? ', Agenda' : '' ?><?= $plan['has_files'] ? ', Arquivos' : '' ?></option>
                     <?php endforeach; ?>
                 </select>
                 <a href="plans.php" class="block mt-1 text-xs text-coral-600">Gerenciar planos</a>
             </div>
+
+            <label class="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-200">
+                <input type="checkbox" name="billing_exempt" value="1" <?= !empty($choir_data['billing_exempt']) ? 'checked' : '' ?> class="mt-1">
+                <span>Conceder gratuidade a este coral <span class="block text-xs text-slate-500">Isenta a mensalidade do mês atual e dos próximos meses. Mensalidades anteriores continuam registradas.</span></span>
+            </label>
             
             <div>
                 <label for="logo_file" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Logomarca do Coral</label>
@@ -327,7 +348,7 @@ require_once __DIR__ . '/layout_header.php';
                                     </div>
                                 </td>
                                 <td class="px-6 py-4 text-sm text-slate-500 max-w-xs truncate"><?= htmlspecialchars($c['description'] ?? 'Sem descrição.') ?></td>
-                                <td class="px-6 py-4 text-sm text-slate-500"><?= htmlspecialchars($planNames[$c['plan_id'] ?? 0] ?? 'Sem plano') ?></td>
+                                <td class="px-6 py-4 text-sm text-slate-500"><?= htmlspecialchars($planNames[$c['plan_id'] ?? 0] ?? 'Sem plano') ?><?= !empty($c['billing_exempt']) ? ' · Gratuito' : '' ?></td>
                                 <td class="px-6 py-4 whitespace-nowrap text-center text-sm text-slate-500">
                                     <span class="px-2 py-1 bg-indigo-50 dark:bg-indigo-950/20 text-indigo-600 dark:text-indigo-400 font-semibold rounded text-xs"><?= $c['staff_count'] ?> admins</span>
                                     <span class="px-2 py-1 bg-teal-50 dark:bg-teal-950/20 text-teal-600 dark:text-teal-400 font-semibold rounded text-xs"><?= $c['singer_count'] ?><?= isset($planLimits[$c['plan_id'] ?? 0]) ? ' / ' . (int)$planLimits[$c['plan_id']] : '' ?> cantores</span>

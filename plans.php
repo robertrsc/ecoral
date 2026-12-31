@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/config.php';
 require_role('superadmin');
+require_once __DIR__ . '/plan_billing.php';
 
 if (empty($_SESSION['plans_csrf'])) {
     $_SESSION['plans_csrf'] = bin2hex(random_bytes(16));
@@ -33,14 +34,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (($_POST['action'] ?? '') === 'save') {
         $name = trim($_POST['name'] ?? '');
         $maxMembers = filter_var($_POST['max_members'] ?? null, FILTER_VALIDATE_INT);
+        $priceInput = str_replace(',', '.', trim((string)($_POST['monthly_price'] ?? '')));
+        $monthlyPrice = preg_match('/^\d{1,8}(?:\.\d{1,2})?$/', $priceInput) ? (float)$priceInput : 0;
         $hasSchedule = isset($_POST['has_schedule']) ? 1 : 0;
         $hasFiles = isset($_POST['has_files']) ? 1 : 0;
         $id = max(0, (int)($_POST['id'] ?? 0));
-        if ($name === '' || mb_strlen($name) > 100 || $maxMembers === false || $maxMembers === null || $maxMembers < 1 || $maxMembers > 2147483647) {
-            $error = 'Informe um nome de até 100 caracteres e um limite de pelo menos 1 membro.';
+        if ($name === '' || mb_strlen($name) > 100 || $maxMembers === false || $maxMembers === null || $maxMembers < 1 || $maxMembers > 2147483647 || $monthlyPrice < 0.01) {
+            $error = 'Informe um nome de até 100 caracteres, limite de pelo menos 1 membro e mensalidade maior que zero.';
         } else {
             try {
                 if ($id > 0) {
+                    // Preserve o preço das mensalidades já devidas antes de alterar o plano.
+                    generate_plan_invoices($pdo);
                     $stmt = $pdo->prepare("SELECT c.name, COUNT(u.id) AS member_count
                                            FROM choirs c LEFT JOIN users u ON u.choir_id = c.id AND u.role = 'membro'
                                            WHERE c.plan_id = ? GROUP BY c.id, c.name HAVING member_count > ? LIMIT 1");
@@ -49,17 +54,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($overLimit) {
                         throw new DomainException('O coral ' . $overLimit['name'] . ' já possui ' . (int)$overLimit['member_count'] . ' membros.');
                     }
-                    $stmt = $pdo->prepare('UPDATE plans SET name = ?, max_members = ?, has_schedule = ?, has_files = ? WHERE id = ?');
-                    $stmt->execute([$name, $maxMembers, $hasSchedule, $hasFiles, $id]);
+                    $stmt = $pdo->prepare('UPDATE plans SET name = ?, max_members = ?, monthly_price = ?, has_schedule = ?, has_files = ? WHERE id = ?');
+                    $stmt->execute([$name, $maxMembers, $monthlyPrice, $hasSchedule, $hasFiles, $id]);
                     if ($stmt->rowCount() === 0) {
                         $stmt = $pdo->prepare('SELECT id FROM plans WHERE id = ?');
                         $stmt->execute([$id]);
                         if (!$stmt->fetchColumn()) throw new DomainException('Plano não encontrado.');
                     }
                 } else {
-                    $stmt = $pdo->prepare('INSERT INTO plans (name, max_members, has_schedule, has_files) VALUES (?, ?, ?, ?)');
-                    $stmt->execute([$name, $maxMembers, $hasSchedule, $hasFiles]);
+                    $stmt = $pdo->prepare('INSERT INTO plans (name, max_members, monthly_price, has_schedule, has_files) VALUES (?, ?, ?, ?, ?)');
+                    $stmt->execute([$name, $maxMembers, $monthlyPrice, $hasSchedule, $hasFiles]);
                 }
+                generate_plan_invoices($pdo);
                 set_flash_message('success', 'Plano salvo com sucesso.');
                 header('Location: plans.php');
                 exit;
@@ -92,7 +98,7 @@ require_once __DIR__ . '/layout_header.php';
     <div class="flex items-center justify-between gap-4">
         <div>
             <h1 class="text-2xl font-bold font-outfit text-slate-900 dark:text-white">Planos dos Corais</h1>
-            <p class="text-sm text-slate-500 dark:text-slate-400">Defina a capacidade e as funcionalidades disponíveis para cada coral.</p>
+            <p class="text-sm text-slate-500 dark:text-slate-400">Defina a mensalidade, a capacidade e as funcionalidades de cada plano.</p>
         </div>
         <a href="choirs.php" class="text-sm font-semibold text-coral-600">Ver corais</a>
     </div>
@@ -111,6 +117,9 @@ require_once __DIR__ . '/layout_header.php';
             <label class="block text-sm">Máximo de membros
                 <input required type="number" min="1" name="max_members" value="<?= htmlspecialchars((string)($editPlan['max_members'] ?? '')) ?>" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-900 dark:border-slate-700">
             </label>
+            <label class="block text-sm">Mensalidade (R$)
+                <input required type="number" min="0.01" max="99999999.99" step="0.01" name="monthly_price" value="<?= htmlspecialchars((string)($editPlan['monthly_price'] ?? '')) ?>" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-900 dark:border-slate-700">
+            </label>
             <p class="text-xs text-slate-500">O limite inclui membros ativos e cadastros pendentes. Equipe administrativa não entra na contagem.</p>
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="has_schedule" value="1" <?= !empty($editPlan['has_schedule']) ? 'checked' : '' ?>> Agenda</label>
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="has_files" value="1" <?= !empty($editPlan['has_files']) ? 'checked' : '' ?>> Arquivos</label>
@@ -119,11 +128,12 @@ require_once __DIR__ . '/layout_header.php';
         </form>
         <div class="lg:col-span-2 overflow-x-auto rounded-2xl bg-white dark:bg-slate-800 shadow-sm">
             <table class="min-w-full text-sm">
-                <thead class="bg-slate-50 dark:bg-slate-900 text-left text-xs uppercase text-slate-500"><tr><th class="p-4">Plano</th><th class="p-4">Membros</th><th class="p-4">Recursos</th><th class="p-4">Corais</th><th class="p-4">Ações</th></tr></thead>
+                <thead class="bg-slate-50 dark:bg-slate-900 text-left text-xs uppercase text-slate-500"><tr><th class="p-4">Plano</th><th class="p-4">Mensalidade</th><th class="p-4">Membros</th><th class="p-4">Recursos</th><th class="p-4">Corais</th><th class="p-4">Ações</th></tr></thead>
                 <tbody class="divide-y dark:divide-slate-700">
                 <?php foreach ($plans as $plan): ?>
                     <tr>
                         <td class="p-4 font-semibold"><?= htmlspecialchars($plan['name']) ?></td>
+                        <td class="p-4">R$ <?= number_format((float)$plan['monthly_price'], 2, ',', '.') ?></td>
                         <td class="p-4"><?= (int)$plan['max_members'] ?></td>
                         <td class="p-4"><?= $plan['has_schedule'] ? 'Agenda ' : '' ?><?= $plan['has_files'] ? 'Arquivos' : '' ?><?= !$plan['has_schedule'] && !$plan['has_files'] ? 'Básico' : '' ?></td>
                         <td class="p-4"><?= (int)$plan['choir_count'] ?></td>
@@ -138,7 +148,7 @@ require_once __DIR__ . '/layout_header.php';
                         </td>
                     </tr>
                 <?php endforeach; ?>
-                <?php if (!$plans): ?><tr><td colspan="5" class="p-6 text-center text-slate-500">Nenhum plano cadastrado.</td></tr><?php endif; ?>
+                <?php if (!$plans): ?><tr><td colspan="6" class="p-6 text-center text-slate-500">Nenhum plano cadastrado.</td></tr><?php endif; ?>
                 </tbody>
             </table>
         </div>

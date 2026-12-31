@@ -23,6 +23,7 @@ function get_db_schema() {
                 `id` INT AUTO_INCREMENT PRIMARY KEY,
                 `name` VARCHAR(100) NOT NULL UNIQUE,
                 `max_members` INT NOT NULL,
+                `monthly_price` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
                 `has_schedule` TINYINT(1) NOT NULL DEFAULT 0,
                 `has_files` TINYINT(1) NOT NULL DEFAULT 0,
                 `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -37,8 +38,26 @@ function get_db_schema() {
                 `description` TEXT NULL,
                 `logo` VARCHAR(255) NULL,
                 `plan_id` INT NULL,
+                `billing_exempt` TINYINT(1) NOT NULL DEFAULT 0,
+                `billing_start_month` DATE NULL,
                 `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 CONSTRAINT `fk_choirs_plan` FOREIGN KEY (`plan_id`) REFERENCES `plans` (`id`) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ",
+
+        "plan_invoices" => "
+            CREATE TABLE IF NOT EXISTS `plan_invoices` (
+                `id` INT AUTO_INCREMENT PRIMARY KEY,
+                `choir_id` INT NOT NULL,
+                `plan_name` VARCHAR(100) NOT NULL,
+                `reference_month` DATE NOT NULL,
+                `amount` DECIMAL(10,2) NOT NULL,
+                `due_date` DATE NOT NULL,
+                `status` ENUM('open', 'paid', 'waived') NOT NULL DEFAULT 'open',
+                `paid_at` DATETIME NULL,
+                `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY `uq_plan_invoice_month` (`choir_id`, `reference_month`),
+                CONSTRAINT `fk_plan_invoice_choir` FOREIGN KEY (`choir_id`) REFERENCES `choirs` (`id`) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ",
         
@@ -305,6 +324,27 @@ function sync_database(PDO $pdo) {
         }
     } catch (PDOException $e) {
         $results['choirs_plan'] = ['success' => false, 'message' => 'Erro ao associar planos aos corais: ' . $e->getMessage()];
+    }
+
+    // Instalações anteriores começam a ser faturadas no mês da atualização.
+    try {
+        $planPrice = $pdo->query("SHOW COLUMNS FROM `plans` LIKE 'monthly_price'");
+        if ($planPrice->rowCount() === 0) {
+            $pdo->exec("ALTER TABLE `plans` ADD COLUMN `monthly_price` DECIMAL(10,2) NOT NULL DEFAULT 0.00");
+        }
+        $choirBillingCols = [
+            'billing_exempt' => 'TINYINT(1) NOT NULL DEFAULT 0',
+            'billing_start_month' => 'DATE NULL'
+        ];
+        foreach ($choirBillingCols as $column => $definition) {
+            if ($pdo->query("SHOW COLUMNS FROM `choirs` LIKE '$column'")->rowCount() === 0) {
+                $pdo->exec("ALTER TABLE `choirs` ADD COLUMN `$column` $definition");
+            }
+        }
+        $pdo->exec("UPDATE `choirs` SET `billing_start_month` = DATE_FORMAT(CURRENT_DATE, '%Y-%m-01') WHERE `billing_start_month` IS NULL");
+        $results['plan_billing_columns'] = ['success' => true, 'message' => 'Preços, gratuidade e início do faturamento sincronizados. Defina os preços dos planos existentes.'];
+    } catch (PDOException $e) {
+        $results['plan_billing_columns'] = ['success' => false, 'message' => 'Erro ao sincronizar o faturamento dos planos: ' . $e->getMessage()];
     }
 
     // Sincronizar colunas de recorrencia na tabela billing_items

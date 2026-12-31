@@ -229,6 +229,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                         <?php if (is_superadmin()): ?>
                             <a href="choirs.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Corais</a>
                             <a href="plans.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Planos</a>
+                            <a href="subscriptions.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Mensalidades</a>
                             <a href="users.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Usuários</a>
                             <a href="members.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Membros</a>
                             <a href="smtp-settings.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">SMTP</a>
@@ -237,6 +238,9 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                             <a href="schedule.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Agenda</a>
                             <a href="files.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Arquivos</a>
                         <?php else: ?>
+                            <?php if (in_array($loggedUser['role'], ['administrador', 'financeiro'], true)): ?>
+                                <a href="subscriptions.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Plano e mensalidades</a>
+                            <?php endif; ?>
                             <?php if (has_permission('manage_users') || $loggedUser['role'] === 'administrador'): ?>
                                 <a href="users.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Usuários</a>
                             <?php endif; ?>
@@ -362,6 +366,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                         <?php if (is_superadmin()): ?>
                             <a href="choirs.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Corais</a>
                             <a href="plans.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Planos</a>
+                            <a href="subscriptions.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Mensalidades</a>
                             <a href="users.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Usuários</a>
                             <a href="members.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Membros</a>
                             <a href="smtp-settings.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">SMTP</a>
@@ -370,6 +375,9 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                             <a href="schedule.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Agenda</a>
                             <a href="files.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Arquivos</a>
                         <?php else: ?>
+                            <?php if (in_array($loggedUser['role'], ['administrador', 'financeiro'], true)): ?>
+                                <a href="subscriptions.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Plano e mensalidades</a>
+                            <?php endif; ?>
                             <?php if (has_permission('manage_users') || $loggedUser['role'] === 'administrador'): ?>
                                 <a href="users.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Usuários</a>
                             <?php endif; ?>
