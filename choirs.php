@@ -207,11 +207,13 @@ if ($action === 'edit' && $edit_id > 0) {
         exit;
     }
 }
+$publicPath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/www/ecoral/choirs.php')), '/');
+if ($publicPath === '.') $publicPath = '';
+$linkBase = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http')
+    . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $publicPath . '/';
 $loginLink = null;
 $registerLink = null;
 if ($choir_data && !empty($choir_data['code'])) {
-    $linkBase = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http')
-        . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . '/www/ecoral/';
     $loginLink = $linkBase . 'login.php?' . rawurlencode($choir_data['code']);
     $registerLink = $linkBase . 'register.php?code=' . rawurlencode($choir_data['code']);
 }
@@ -409,12 +411,12 @@ require_once __DIR__ . '/layout_header.php';
                                         </div>
                                         <?php if (!empty($c['code'])): ?>
                                             <div class="flex gap-2 mt-1 text-[10px] text-slate-400 font-normal">
-                                                <button onclick="copyToClipboard('<?= (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . '/www/ecoral/login.php?' . $c['code'] ?>', this)" 
+                                                <button onclick="copyToClipboard(<?= json_encode($linkBase . 'login.php?' . rawurlencode($c['code']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, this)"
                                                         class="hover:text-coral-500 font-semibold underline focus:outline-none">
                                                     Copiar Link Login
                                                 </button>
                                                 <span>•</span>
-                                                <button onclick="copyToClipboard('<?= (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . '/www/ecoral/register.php?code=' . $c['code'] ?>', this)" 
+                                                <button onclick="copyToClipboard(<?= json_encode($linkBase . 'register.php?code=' . rawurlencode($c['code']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, this)"
                                                         class="hover:text-coral-500 font-semibold underline focus:outline-none">
                                                     Copiar Link Cadastro
                                                 </button>
