@@ -201,6 +201,7 @@ function get_db_schema() {
                 `original_name` VARCHAR(255) NOT NULL,
                 `file_type` VARCHAR(100) NOT NULL,
                 `file_size` INT NOT NULL,
+                `external_url` TEXT NULL,
                 `target_type` VARCHAR(50) NOT NULL DEFAULT 'all',
                 `target_voice_type` VARCHAR(100) NULL,
                 `target_member_id` INT NULL,
@@ -392,6 +393,16 @@ function sync_database(PDO $pdo) {
         }
     } catch (PDOException $e) {
         $results['users_fill_codes'] = ['success' => false, 'message' => "Erro ao preencher códigos de membros: " . $e->getMessage()];
+    }
+
+    try {
+        $stmtCheck = $pdo->query("SHOW COLUMNS FROM `shared_files` LIKE 'external_url'");
+        if ($stmtCheck->rowCount() === 0) {
+            $pdo->exec("ALTER TABLE `shared_files` ADD COLUMN `external_url` TEXT NULL AFTER `file_size`");
+            $results['shared_files_external_url'] = ['success' => true, 'message' => 'Campo de links de vídeo adicionado aos arquivos compartilhados.'];
+        }
+    } catch (PDOException $e) {
+        $results['shared_files_external_url'] = ['success' => false, 'message' => 'Erro ao adicionar links de vídeo: ' . $e->getMessage()];
     }
 
     $pdo->exec("SET FOREIGN_KEY_CHECKS = 1;");

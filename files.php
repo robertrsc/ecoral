@@ -37,6 +37,14 @@ function format_file_size($bytes) {
     return $bytes . ' B';
 }
 
+function valid_external_video_url($url) {
+    if (!is_string($url) || $url === '' || strlen($url) > 2048 || preg_match('/[\x00-\x1f\x7f]/', $url)) return false;
+    if (!filter_var($url, FILTER_VALIDATE_URL)) return false;
+    $parts = parse_url($url);
+    return $parts && in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
+        && !empty($parts['host']) && !isset($parts['user']) && !isset($parts['pass']);
+}
+
 // Helper: obter ícone e cor por tipo
 function get_file_type_meta($ext) {
     $ext = strtolower($ext);
@@ -58,6 +66,8 @@ function get_file_type_meta($ext) {
         case 'mp4':
         case 'webm':
             return ['icon' => '🎬', 'color' => 'bg-purple-50 text-purple-700 dark:bg-purple-950/20 dark:text-purple-400', 'label' => 'Vídeo MP4', 'is_media' => true, 'media_type' => 'video'];
+        case 'video_url':
+            return ['icon' => '🔗', 'color' => 'bg-purple-50 text-purple-700 dark:bg-purple-950/20 dark:text-purple-400', 'label' => 'Link de vídeo', 'is_media' => false, 'media_type' => null];
         default:
             return ['icon' => '📁', 'color' => 'bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-400', 'label' => 'Arquivo', 'is_media' => false, 'media_type' => null];
     }
@@ -105,6 +115,14 @@ if ($action === 'download') {
     
     if (!$allowed) {
         die("Acesso negado. Você não tem permissão para baixar este arquivo.");
+    }
+
+    if ($file['file_type'] === 'video_url') {
+        if (!valid_external_video_url($file['external_url'] ?? null)) {
+            die('O link de vídeo não está disponível.');
+        }
+        header('Location: ' . $file['external_url'], true, 302);
+        exit;
     }
     
     $filePath = __DIR__ . '/storage/' . $file['choir_id'] . '/' . $file['filename'];
@@ -222,7 +240,7 @@ if ($action === 'delete' && has_permission('manage_files')) {
                     
                     // Remover do disco físico
                     $filePath = __DIR__ . '/storage/' . $file['choir_id'] . '/' . $file['filename'];
-                    if (file_exists($filePath)) {
+                    if ($file['file_type'] !== 'video_url' && is_file($filePath)) {
                         unlink($filePath);
                     }
                     
@@ -246,6 +264,7 @@ if ($action === 'delete' && has_permission('manage_files')) {
 // 3. Ação: UPLOAD DE ARQUIVO (Quem gerencia arquivos)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'upload' && has_permission('manage_files')) {
     $title = trim($_POST['title'] ?? '');
+    $source_type = $_POST['source_type'] ?? 'file';
     $target_type = trim($_POST['target_type'] ?? 'all');
     $target_voice_type = trim($_POST['target_voice_type'] ?? null);
     if (empty($target_voice_type)) $target_voice_type = null;
@@ -254,6 +273,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     
     if (empty($title) || $choir_id <= 0) {
         $error = 'Por favor, preencha o título descritivo do arquivo.';
+    } elseif ($source_type === 'link') {
+        $external_url = trim($_POST['external_url'] ?? '');
+        if (!valid_external_video_url($external_url)) {
+            $error = 'Informe uma URL completa e válida, começando com http:// ou https://.';
+        } else {
+            try {
+                $stmt = $pdo->prepare("INSERT INTO shared_files (choir_id, title, filename, original_name, file_type, file_size, external_url, target_type, target_voice_type, target_member_id, uploaded_by)
+                                       VALUES (?, ?, '', ?, 'video_url', 0, ?, ?, ?, ?, ?)");
+                $stmt->execute([$choir_id, $title, parse_url($external_url, PHP_URL_HOST), $external_url, $target_type, $target_voice_type, $target_member_id, $user['id']]);
+                set_flash_message('success', 'Link de vídeo compartilhado com sucesso!');
+                header("Location: files.php" . (is_superadmin() ? '?choir_id='.$choir_id : ''));
+                exit;
+            } catch (PDOException $e) {
+                error_log('Falha ao compartilhar link de vídeo: ' . $e->getMessage());
+                $error = 'Não foi possível salvar o link de vídeo. Verifique se o banco foi sincronizado.';
+            }
+        }
     } elseif (!isset($_FILES['shared_file']) || $_FILES['shared_file']['error'] !== UPLOAD_ERR_OK) {
         if (isset($_FILES['shared_file']['error']) && ($_FILES['shared_file']['error'] === UPLOAD_ERR_INI_SIZE || $_FILES['shared_file']['error'] === UPLOAD_ERR_FORM_SIZE)) {
             $error = 'O arquivo selecionado excede o limite permitido de 20MB.';
@@ -400,7 +436,7 @@ require_once __DIR__ . '/layout_header.php';
     <?php if (has_permission('manage_files') && $choir_id > 0): ?>
         <button onclick="openUploadModal()"
                 class="px-4 py-2.5 bg-coral-500 hover:bg-coral-600 text-white font-semibold rounded-lg text-xs shadow-md transition-all">
-            + Compartilhar Arquivo
+            + Compartilhar Material
         </button>
     <?php endif; ?>
 </div>
@@ -434,7 +470,7 @@ require_once __DIR__ . '/layout_header.php';
             </div>
             <div id="file_count_badge" class="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 self-end sm:self-center px-1 shrink-0">
                 <span>Exibindo:</span>
-                <span class="font-bold text-slate-800 dark:text-slate-100" id="file_count_num"><?= count($files) ?></span> de <?= count($files) ?> arquivo(s)
+                <span class="font-bold text-slate-800 dark:text-slate-100" id="file_count_num"><?= count($files) ?></span> de <?= count($files) ?> <?= count($files) === 1 ? 'material' : 'materiais' ?>
             </div>
         </div>
 
@@ -469,9 +505,9 @@ require_once __DIR__ . '/layout_header.php';
             <div class="w-16 h-16 bg-slate-100 dark:bg-slate-900/60 text-slate-400 rounded-full flex items-center justify-center text-3xl mb-4">
                 📂
             </div>
-            <h3 class="font-bold text-slate-800 dark:text-white text-base mb-1">Nenhum arquivo compartilhado</h3>
+            <h3 class="font-bold text-slate-800 dark:text-white text-base mb-1">Nenhum material compartilhado</h3>
             <p class="text-xs text-slate-400 max-w-md">
-                Ainda não há arquivos ou materiais carregados para a sua visualização nesta pasta.
+                Ainda não há arquivos ou links de vídeo compartilhados para sua visualização.
             </p>
         </div>
     <?php else: ?>
@@ -479,7 +515,7 @@ require_once __DIR__ . '/layout_header.php';
         <!-- Estado Vazio da Busca (JS) -->
         <div id="files_search_empty" class="hidden bg-white dark:bg-slate-800 rounded-2xl p-8 text-center text-slate-500 dark:text-slate-400 border border-slate-100 dark:border-slate-700/50 mb-4">
             <span class="text-3xl block mb-2">🔎</span>
-            <p class="font-semibold text-slate-700 dark:text-slate-200 text-sm">Nenhum arquivo encontrado</p>
+            <p class="font-semibold text-slate-700 dark:text-slate-200 text-sm">Nenhum material encontrado</p>
             <p class="text-xs text-slate-400 mt-1">Tente pesquisar por outro termo ou limpe o campo de busca.</p>
         </div>
 
@@ -505,7 +541,7 @@ require_once __DIR__ . '/layout_header.php';
                 
                 $searchContent = mb_strtolower($f['title'] . ' ' . $f['original_name'] . ' ' . $f['file_type'] . ' ' . $target_text_search . ' ' . $f['uploader_name']);
                 $extLower = strtolower($f['file_type']);
-                $category = in_array($extLower, ['mp3', 'ogg', 'wav', 'm4a']) ? 'audio' : (in_array($extLower, ['mp4', 'webm']) ? 'video' : ($extLower === 'pdf' ? 'pdf' : (in_array($extLower, ['jpg', 'jpeg', 'png', 'bmp']) ? 'image' : 'other')));
+                $category = in_array($extLower, ['mp3', 'ogg', 'wav', 'm4a']) ? 'audio' : (in_array($extLower, ['mp4', 'webm', 'video_url']) ? 'video' : ($extLower === 'pdf' ? 'pdf' : (in_array($extLower, ['jpg', 'jpeg', 'png', 'bmp']) ? 'image' : 'other')));
             ?>
                 <div class="file-item-card bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-700/60 transition-all hover:shadow-md" data-search="<?= htmlspecialchars($searchContent) ?>" data-category="<?= $category ?>" data-type="<?= $extLower ?>">
                     <!-- Topo do Card: Ícone + Título Clicável (Abre/Baixa/Play) -->
@@ -528,18 +564,18 @@ require_once __DIR__ . '/layout_header.php';
                                 </div>
                             </div>
                         <?php else: ?>
-                            <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank"
+                            <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank" rel="noopener noreferrer"
                                class="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center text-xl bg-slate-100 dark:bg-slate-900 border border-slate-200/60 dark:border-slate-700 active:scale-95 transition-transform"
                                title="Visualizar">
                                 <?= $meta['icon'] ?>
                             </a>
                             <div class="flex-1 min-w-0">
-                                <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank"
+                                <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank" rel="noopener noreferrer"
                                    class="block font-bold text-slate-900 dark:text-white text-sm hover:text-coral-500 dark:hover:text-coral-400 leading-snug line-clamp-2">
                                     <?= htmlspecialchars($f['title']) ?>
                                 </a>
                                 <div class="text-[11px] text-slate-400 dark:text-slate-400 truncate mt-0.5" title="<?= htmlspecialchars($f['original_name']) ?>">
-                                    📎 <?= htmlspecialchars($f['original_name']) ?>
+                                    <?= $extLower === 'video_url' ? '🔗' : '📎' ?> <?= htmlspecialchars($f['original_name']) ?>
                                 </div>
                             </div>
                         <?php endif; ?>
@@ -548,10 +584,10 @@ require_once __DIR__ . '/layout_header.php';
                     <!-- Informações secundárias / Metadados -->
                     <div class="flex flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/50 text-xs">
                         <span class="px-2 py-0.5 rounded-md font-bold uppercase text-[10px] <?= $meta['color'] ?>">
-                            <?= htmlspecialchars($f['file_type']) ?>
+                            <?= htmlspecialchars($extLower === 'video_url' ? 'VÍDEO • LINK' : $f['file_type']) ?>
                         </span>
                         <span class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                            <?= format_file_size($f['file_size']) ?>
+                            <?= $extLower === 'video_url' ? 'Link externo' : format_file_size($f['file_size']) ?>
                         </span>
                         <div class="ml-auto">
                             <?= $target_badge ?>
@@ -574,17 +610,19 @@ require_once __DIR__ . '/layout_header.php';
                                     <span>▶️</span> Play
                                 </button>
                             <?php else: ?>
-                                <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank"
+                                <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank" rel="noopener noreferrer"
                                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-semibold text-xs transition-colors">
-                                    <span>👁️</span> Abrir
+                                    <span>👁️</span> <?= $extLower === 'video_url' ? 'Abrir vídeo' : 'Abrir' ?>
                                 </a>
                             <?php endif; ?>
 
                             <!-- Baixar diretamente -->
+                            <?php if ($extLower !== 'video_url'): ?>
                             <a href="files.php?action=download&mode=download&id=<?= $f['id'] ?>"
                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-coral-50 hover:bg-coral-100 text-coral-600 dark:bg-coral-950/30 dark:text-coral-400 font-semibold text-xs transition-colors">
                                 <span>📥</span> Baixar
                             </a>
+                            <?php endif; ?>
 
                             <?php if (has_permission('manage_files')): ?>
                                 <a href="files.php?action=delete&id=<?= $f['id'] ?><?= is_superadmin() ? '&choir_id='.$choir_id : '' ?>"
@@ -635,7 +673,7 @@ require_once __DIR__ . '/layout_header.php';
                             
                             $searchContent = mb_strtolower($f['title'] . ' ' . $f['original_name'] . ' ' . $f['file_type'] . ' ' . $target_text_search . ' ' . $f['uploader_name']);
                             $extLower = strtolower($f['file_type']);
-                            $category = in_array($extLower, ['mp3', 'ogg', 'wav', 'm4a']) ? 'audio' : (in_array($extLower, ['mp4', 'webm']) ? 'video' : ($extLower === 'pdf' ? 'pdf' : (in_array($extLower, ['jpg', 'jpeg', 'png', 'bmp']) ? 'image' : 'other')));
+                            $category = in_array($extLower, ['mp3', 'ogg', 'wav', 'm4a']) ? 'audio' : (in_array($extLower, ['mp4', 'webm', 'video_url']) ? 'video' : ($extLower === 'pdf' ? 'pdf' : (in_array($extLower, ['jpg', 'jpeg', 'png', 'bmp']) ? 'image' : 'other')));
                         ?>
                             <tr class="file-item-row hover:bg-slate-50 dark:hover:bg-slate-800/50" data-search="<?= htmlspecialchars($searchContent) ?>" data-category="<?= $category ?>" data-type="<?= $extLower ?>">
                                 <td class="px-6 py-4 whitespace-nowrap text-sm">
@@ -657,17 +695,17 @@ require_once __DIR__ . '/layout_header.php';
                                                 </div>
                                             </div>
                                         <?php else: ?>
-                                            <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank"
+                                            <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank" rel="noopener noreferrer"
                                                class="text-2xl p-1 bg-slate-50 dark:bg-slate-900 rounded-xl hover:scale-110 transition-transform" title="Abrir / Visualizar">
                                                 <?= $meta['icon'] ?>
                                             </a>
                                             <div>
-                                                <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank"
+                                                <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank" rel="noopener noreferrer"
                                                    class="font-bold text-slate-900 dark:text-white hover:text-coral-500 dark:hover:text-coral-400 transition-colors">
                                                     <?= htmlspecialchars($f['title']) ?>
                                                 </a>
                                                 <div class="text-[10px] text-slate-400 truncate max-w-xs" title="<?= htmlspecialchars($f['original_name']) ?>">
-                                                    <?= htmlspecialchars($f['original_name']) ?>
+                                                    <?= $extLower === 'video_url' ? '🔗 ' : '' ?><?= htmlspecialchars($f['original_name']) ?>
                                                 </div>
                                             </div>
                                         <?php endif; ?>
@@ -675,11 +713,11 @@ require_once __DIR__ . '/layout_header.php';
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-xs">
                                     <span class="px-2.5 py-1 rounded-lg font-semibold uppercase <?= $meta['color'] ?>">
-                                        <?= htmlspecialchars($f['file_type']) ?>
+                                        <?= htmlspecialchars($extLower === 'video_url' ? 'VÍDEO • LINK' : $f['file_type']) ?>
                                     </span>
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-center text-xs font-semibold text-slate-800 dark:text-slate-300">
-                                    <?= format_file_size($f['file_size']) ?>
+                                    <?= $extLower === 'video_url' ? 'Link externo' : format_file_size($f['file_size']) ?>
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-sm">
                                     <?= $target_label ?>
@@ -697,18 +735,20 @@ require_once __DIR__ . '/layout_header.php';
                                             <span>▶️</span> Play
                                         </button>
                                     <?php else: ?>
-                                        <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank"
+                                        <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank" rel="noopener noreferrer"
                                            class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-slate-300 transition-colors"
                                            title="Abrir no navegador">
-                                            👁️ Abrir
+                                            👁️ <?= $extLower === 'video_url' ? 'Abrir vídeo' : 'Abrir' ?>
                                         </a>
                                     <?php endif; ?>
                                     
+                                    <?php if ($extLower !== 'video_url'): ?>
                                     <a href="files.php?action=download&mode=download&id=<?= $f['id'] ?>"
                                        class="px-2.5 py-1.5 rounded-lg bg-coral-50 hover:bg-coral-100 text-coral-600 dark:bg-coral-950/20 dark:text-coral-400 transition-colors"
                                        title="Baixar arquivo">
                                         📥 Baixar
                                     </a>
+                                    <?php endif; ?>
                                     
                                     <?php if (has_permission('manage_files')): ?>
                                         <a href="files.php?action=delete&id=<?= $f['id'] ?><?= is_superadmin() ? '&choir_id='.$choir_id : '' ?>"
@@ -739,7 +779,7 @@ require_once __DIR__ . '/layout_header.php';
             
             <div class="inline-block align-bottom bg-white dark:bg-slate-800 rounded-2xl text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full border border-slate-100 dark:border-slate-700/50 p-6 md:p-8">
                 <div class="flex justify-between items-center mb-4">
-                    <h3 class="text-lg font-bold font-outfit text-slate-900 dark:text-white">Compartilhar Novo Arquivo</h3>
+                    <h3 class="text-lg font-bold font-outfit text-slate-900 dark:text-white">Compartilhar Material</h3>
                     <button onclick="closeUploadModal()" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">❌</button>
                 </div>
                 
@@ -751,17 +791,30 @@ require_once __DIR__ . '/layout_header.php';
                         <input type="text" name="title" id="upload_title" required placeholder="Ex: Partitura - Hallelujah, Guia de Voz Soprano"
                                class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-coral-500 dark:text-white transition-all">
                     </div>
-                    
+
                     <div>
+                        <label for="source_type" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">O que deseja compartilhar?</label>
+                        <select name="source_type" id="source_type" onchange="toggleFileSource(this.value)" class="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg dark:text-white">
+                            <option value="file">Arquivo do dispositivo</option>
+                            <option value="link">Link de vídeo</option>
+                        </select>
+                    </div>
+                    <div id="upload_file_source">
                         <label for="shared_file" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Arquivo * (Máx. 20 MB)</label>
                         <input type="file" name="shared_file" id="shared_file" required accept=".pdf,.txt,.jpg,.jpeg,.png,.bmp,.mp4,.webm,.mp3,.ogg,.wav,.m4a"
                                onchange="validateFileSize(this)"
                                class="w-full px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg dark:text-white file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-coral-100 file:text-coral-700 hover:file:bg-coral-200">
                         <p class="text-[10px] text-slate-400 mt-1">Formatos aceitos: Documentos (PDF, TXT), Imagens (JPG, PNG, BMP), Áudios (MP3, OGG, WAV) e Vídeos (MP4, WEBM). Tamanho máximo: <strong>20 MB</strong>.</p>
                     </div>
+
+                    <div id="upload_link_source" class="hidden">
+                        <label for="external_url" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">URL do vídeo *</label>
+                        <input type="url" name="external_url" id="external_url" maxlength="2048" placeholder="https://www.youtube.com/watch?v=..." class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg dark:text-white">
+                        <p class="text-[10px] text-slate-400 mt-1">Cole um link completo do YouTube ou de outro site. O vídeo abrirá em uma nova aba.</p>
+                    </div>
                     
                     <div class="border-t border-slate-100 dark:border-slate-700/50 pt-4">
-                        <label for="upload_target_type" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Direcionar Arquivo Para:</label>
+                        <label for="upload_target_type" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Direcionar material para:</label>
                         <select name="target_type" id="upload_target_type" onchange="toggleTargetSelectors(this.value)"
                                 class="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-coral-500 dark:text-white transition-all mb-3">
                             <option value="all">Todos os membros do coral</option>
@@ -816,6 +869,14 @@ require_once __DIR__ . '/layout_header.php';
 
     function closeUploadModal() {
         document.getElementById('modal-upload-file').classList.add('hidden');
+    }
+
+    function toggleFileSource(type) {
+        const isLink = type === 'link';
+        document.getElementById('upload_file_source').classList.toggle('hidden', isLink);
+        document.getElementById('upload_link_source').classList.toggle('hidden', !isLink);
+        document.getElementById('shared_file').required = !isLink;
+        document.getElementById('external_url').required = isLink;
     }
 
     function toggleTargetSelectors(type) {
