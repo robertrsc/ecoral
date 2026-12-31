@@ -16,6 +16,53 @@ $success = null;
 $action = $_GET['action'] ?? 'list';
 $edit_id = intval($_GET['id'] ?? 0);
 
+function notify_member_registration_approved(PDO $pdo, $memberId) {
+    try {
+        $stmt = $pdo->prepare("SELECT u.name, u.email, u.username, c.name AS choir_name, c.code AS choir_code
+                               FROM users u JOIN choirs c ON c.id = u.choir_id
+                               WHERE u.id = ? AND u.role = 'membro' AND u.status = 'active'");
+        $stmt->execute([$memberId]);
+        $member = $stmt->fetch();
+    } catch (Throwable $e) {
+        error_log('Falha ao consultar dados para notificar aprovação do membro ' . $memberId . ': ' . $e->getMessage());
+        return false;
+    }
+    if (!$member || !filter_var($member['email'], FILTER_VALIDATE_EMAIL)) {
+        return false;
+    }
+
+    $publicPath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/www/ecoral/members.php')), '/');
+    if ($publicPath === '.') $publicPath = '';
+    $loginUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http')
+        . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $publicPath . '/login.php';
+    if (!empty($member['choir_code'])) {
+        $loginUrl .= '?code=' . rawurlencode($member['choir_code']);
+    }
+
+    $name = htmlspecialchars($member['name'], ENT_QUOTES, 'UTF-8');
+    $choirName = htmlspecialchars($member['choir_name'], ENT_QUOTES, 'UTF-8');
+    $username = htmlspecialchars($member['username'], ENT_QUOTES, 'UTF-8');
+    $safeLoginUrl = htmlspecialchars($loginUrl, ENT_QUOTES, 'UTF-8');
+    $subject = 'Cadastro aprovado - ' . $member['choir_name'];
+    $body = "<div style='font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#334155;line-height:1.6'>
+        <h2 style='color:#e11d48'>Seu cadastro foi aprovado!</h2>
+        <p>Olá, <strong>{$name}</strong>!</p>
+        <p>Seu cadastro no coral <strong>{$choirName}</strong> foi aprovado. Você já pode acessar o eCoral com seu nome de usuário <strong>{$username}</strong> e a senha definida no cadastro.</p>
+        <p><a href='{$safeLoginUrl}' style='display:inline-block;background:#e11d48;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none'>Acessar o eCoral</a></p>
+        <p>Se precisar de ajuda, entre em contato com a administração do coral.</p>
+    </div>";
+
+    $diagnostic = null;
+    try {
+        $sent = send_email($member['email'], $member['name'], $subject, $body, $diagnostic, true);
+        if (!$sent) error_log('Falha ao notificar aprovação do membro ' . $memberId . ': ' . $diagnostic);
+        return $sent;
+    } catch (Throwable $e) {
+        error_log('Falha ao notificar aprovação do membro ' . $memberId . ': ' . $e->getMessage());
+        return false;
+    }
+}
+
 // Helper de normalização de cabeçalhos de planilha
 if (!function_exists('ecoral_normalize_header')) {
     function ecoral_normalize_header($str) {
@@ -469,6 +516,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'import') {
                     sync_recurring_billings($pdo, $choir_id, $member_id);
                 }
 
+                if ($existing['status'] === 'pending' && $status === 'active'
+                    && !notify_member_registration_approved($pdo, $member_id)) {
+                    $errors[] = "Linha $rowNumber: Membro aprovado, mas o e-mail de confirmação não foi enviado. Verifique o endereço de e-mail e o SMTP.";
+                }
+
                 $updated_count++;
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) $pdo->rollBack();
@@ -686,7 +738,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     
                     // Buscar dados antigos para ver se voice_type ou choir_id mudou, ou se não tem código
-                    $stmtOld = $pdo->prepare("SELECT choir_id, voice_type, member_code FROM users WHERE id = ?");
+                    $stmtOld = $pdo->prepare("SELECT choir_id, voice_type, member_code, status FROM users WHERE id = ?");
                     $stmtOld->execute([$edit_id]);
                     $old_member = $stmtOld->fetch();
                     if (!$old_member) throw new Exception('Membro não encontrado.');
@@ -712,7 +764,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($status === 'active') {
                         sync_recurring_billings($pdo, $choir_id, $edit_id);
                     }
-                    set_flash_message('success', "Membro '$name' atualizado com sucesso.");
+                    if ($old_member['status'] === 'pending' && $status === 'active') {
+                        $emailSent = notify_member_registration_approved($pdo, $edit_id);
+                        set_flash_message($emailSent ? 'success' : 'warning', $emailSent
+                            ? "Membro '$name' aprovado e notificado por e-mail."
+                            : "Membro '$name' aprovado, mas o e-mail de confirmação não foi enviado. Verifique o endereço de e-mail e o SMTP.");
+                    } else {
+                        set_flash_message('success', "Membro '$name' atualizado com sucesso.");
+                    }
                     header("Location: members.php");
                     exit;
                 }
@@ -727,28 +786,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // Ações rápidas (Aprovar / Excluir)
 if ($action === 'approve' && $edit_id > 0) {
     try {
-        if (!is_superadmin()) {
-            $stmtCheck = $pdo->prepare("SELECT choir_id FROM users WHERE id = ?");
-            $stmtCheck->execute([$edit_id]);
-            if ($stmtCheck->fetchColumn() != $loggedUser['choir_id']) {
-                set_flash_message('error', 'Acesso negado.');
-                header("Location: members.php");
-                exit;
+        $stmtMember = $pdo->prepare("SELECT choir_id, status FROM users WHERE id = ? AND role = 'membro'");
+        $stmtMember->execute([$edit_id]);
+        $member = $stmtMember->fetch();
+        if (!$member) {
+            set_flash_message('error', 'Membro não encontrado.');
+        } elseif (!is_superadmin() && $member['choir_id'] != $loggedUser['choir_id']) {
+            set_flash_message('error', 'Acesso negado.');
+        } elseif ($member['status'] !== 'pending') {
+            set_flash_message('info', 'Este membro já foi aprovado.');
+        } else {
+            $stmt = $pdo->prepare("UPDATE users SET status = 'active' WHERE id = ? AND role = 'membro' AND status = 'pending'");
+            $stmt->execute([$edit_id]);
+            if ($stmt->rowCount() > 0) {
+                sync_recurring_billings($pdo, $member['choir_id'], $edit_id);
+                $emailSent = notify_member_registration_approved($pdo, $edit_id);
+                set_flash_message($emailSent ? 'success' : 'warning', $emailSent
+                    ? 'Membro aprovado e notificado por e-mail.'
+                    : 'Membro aprovado, mas o e-mail de confirmação não foi enviado. Verifique o endereço de e-mail e o SMTP.');
+            } else {
+                set_flash_message('info', 'Este membro já foi aprovado.');
             }
         }
-        
-        // Buscar choir_id do membro para rodar a sincronização
-        $stmtChoir = $pdo->prepare("SELECT choir_id FROM users WHERE id = ?");
-        $stmtChoir->execute([$edit_id]);
-        $member_choir_id = $stmtChoir->fetchColumn();
-
-        $stmt = $pdo->prepare("UPDATE users SET status = 'active' WHERE id = ? AND role = 'membro'");
-        $stmt->execute([$edit_id]);
-
-        if ($member_choir_id) {
-            sync_recurring_billings($pdo, $member_choir_id, $edit_id);
-        }
-        set_flash_message('success', 'Membro aprovado com sucesso!');
     } catch (PDOException $e) {
         set_flash_message('error', 'Erro ao aprovar membro: ' . $e->getMessage());
     }
