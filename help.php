@@ -14,9 +14,9 @@ $faqs = [
      'a' => 'Se você pagar um valor maior do que as cobranças selecionadas, a diferença vira crédito (saldo) para você. Esse saldo pode ser usado para pagar próximas cobranças pelo botão <strong>Pagar com saldo</strong>. Para ver o valor, toque no ícone de olho 👁️ no topo da tela.'],
     ['icon' => '📊', 'q' => 'Onde vejo todas as minhas cobranças?',
      'a' => 'Toque no botão <strong>Financeiro</strong> na tela inicial. Lá você encontra seus comprovantes enviados e o histórico de pagamentos realizados.'],
-    ['icon' => '📅', 'q' => 'Como vejo os ensaios e apresentações?',
+    ['icon' => '📅', 'feature' => 'schedule', 'q' => 'Como vejo os ensaios e apresentações?',
      'a' => 'Toque em <strong>Agenda</strong> na tela inicial para ver os próximos eventos do coral e confirmar sua presença.'],
-    ['icon' => '📂', 'q' => 'Como baixo partituras e áudios?',
+    ['icon' => '📂', 'feature' => 'files', 'q' => 'Como baixo partituras e áudios?',
      'a' => 'Toque em <strong>Arquivos</strong>. Use a caixa de pesquisa para encontrar o arquivo pelo nome. Toque no nome para <strong>abrir/ouvir</strong> ou no botão <strong>Baixar</strong> para salvar no celular.'],
     ['icon' => '👤', 'q' => 'Como altero meus dados ou minha senha?',
      'a' => 'Toque em <strong>Perfil</strong> na tela inicial. Lá você pode atualizar telefone, endereço e trocar a sua senha.'],
@@ -25,6 +25,13 @@ $faqs = [
     ['icon' => '🏠', 'q' => 'Como volto para a tela inicial?',
      'a' => 'Em qualquer tela, toque em <strong>"‹ Voltar ao início"</strong>, no alto da página, ou toque no logotipo do coral.'],
 ];
+
+if (!is_superadmin()) {
+    $choirId = get_logged_user()['choir_id'] ?? 0;
+    $faqs = array_values(array_filter($faqs, static function ($faq) use ($choirId) {
+        return !isset($faq['feature']) || choir_has_plan_feature($choirId, $faq['feature']);
+    }));
+}
 
 require_once __DIR__ . '/layout_header.php';
 ?>

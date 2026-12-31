@@ -18,6 +18,17 @@ function get_db_schema() {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ",
         
+        "plans" => "
+            CREATE TABLE IF NOT EXISTS `plans` (
+                `id` INT AUTO_INCREMENT PRIMARY KEY,
+                `name` VARCHAR(100) NOT NULL UNIQUE,
+                `max_members` INT NOT NULL,
+                `has_schedule` TINYINT(1) NOT NULL DEFAULT 0,
+                `has_files` TINYINT(1) NOT NULL DEFAULT 0,
+                `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ",
+
         "choirs" => "
             CREATE TABLE IF NOT EXISTS `choirs` (
                 `id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -25,7 +36,9 @@ function get_db_schema() {
                 `code` VARCHAR(50) UNIQUE NULL,
                 `description` TEXT NULL,
                 `logo` VARCHAR(255) NULL,
-                `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                `plan_id` INT NULL,
+                `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT `fk_choirs_plan` FOREIGN KEY (`plan_id`) REFERENCES `plans` (`id`) ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ",
         
@@ -276,6 +289,22 @@ function sync_database(PDO $pdo) {
         }
     } catch (PDOException $e) {
         $results['choirs_alter_columns'] = ['success' => false, 'message' => "Erro ao adicionar colunas de branding em choirs: " . $e->getMessage()];
+    }
+
+    // Associar corais existentes a planos sem alterar o acesso dos que ainda não têm plano.
+    try {
+        $stmtCheck = $pdo->query("SHOW COLUMNS FROM `choirs` LIKE 'plan_id'");
+        if ($stmtCheck->rowCount() === 0) {
+            $pdo->exec("ALTER TABLE `choirs` ADD COLUMN `plan_id` INT NULL");
+            $results['choirs_alter_plan_id'] = ['success' => true, 'message' => "Coluna 'plan_id' adicionada a 'choirs'."];
+        }
+        $stmtFk = $pdo->query("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'choirs' AND CONSTRAINT_NAME = 'fk_choirs_plan'");
+        if (!$stmtFk->fetchColumn()) {
+            $pdo->exec("ALTER TABLE `choirs` ADD CONSTRAINT `fk_choirs_plan` FOREIGN KEY (`plan_id`) REFERENCES `plans` (`id`) ON DELETE RESTRICT");
+            $results['choirs_plan_fk'] = ['success' => true, 'message' => 'Vínculo entre corais e planos criado.'];
+        }
+    } catch (PDOException $e) {
+        $results['choirs_plan'] = ['success' => false, 'message' => 'Erro ao associar planos aos corais: ' . $e->getMessage()];
     }
 
     // Sincronizar colunas de recorrencia na tabela billing_items

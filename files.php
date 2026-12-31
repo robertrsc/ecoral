@@ -16,6 +16,7 @@ if (is_superadmin()) {
 } else {
     $choir_id = $user['choir_id'];
 }
+require_choir_plan_feature($choir_id, 'files');
 
 // Garantir segurança da raiz de armazenamento local de arquivos (.htaccess)
 $storageRoot = __DIR__ . '/storage';

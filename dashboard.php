@@ -488,6 +488,11 @@ if (is_superadmin()) {
             ['href' => 'profile.php',  'icon' => '👤', 'title' => 'Perfil',     'subtitle' => 'Meus dados',                   'bg' => 'from-violet-500 to-purple-600',  'id' => 'tile-perfil'],
             ['href' => 'help.php',     'icon' => '❓', 'title' => 'Ajuda',      'subtitle' => 'Dúvidas frequentes',           'bg' => 'from-slate-600 to-slate-800',    'id' => 'tile-ajuda'],
         ];
+        $metroTiles = array_values(array_filter($metroTiles, function ($tile) use ($choir_id) {
+            if ($tile['id'] === 'tile-agenda') return choir_has_plan_feature($choir_id, 'schedule');
+            if ($tile['id'] === 'tile-arquivos') return choir_has_plan_feature($choir_id, 'files');
+            return true;
+        }));
     ?>
 
     <!-- Saudação compacta -->

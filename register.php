@@ -64,17 +64,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             // Cadastrar membro
             try {
+                $pdo->beginTransaction();
+                assert_member_capacity($pdo, $choir_id);
                 $member_code = get_or_generate_member_code($pdo, $voice_type, $choir_id);
                 $hashedPassword = password_hash($password, PASSWORD_BCRYPT);
                 $stmtInsert = $pdo->prepare("INSERT INTO users (choir_id, name, email, phone, voice_type, member_code, username, password, role, status) 
                                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'membro', 'pending')");
                 $stmtInsert->execute([$choir_id, $name, $email, $phone, $voice_type, $member_code, $username, $hashedPassword]);
+                $pdo->commit();
                 
                 $success = 'Seu cadastro foi realizado com sucesso! Aguarde a aprovação do administrador do seu coral para acessar o sistema.';
                 // Limpar campos
                 $_POST = [];
-            } catch (PDOException $e) {
-                $error = 'Erro ao realizar cadastro: ' . $e->getMessage();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                $error = $e instanceof PDOException ? 'Erro ao realizar cadastro.' : $e->getMessage();
             }
         }
     }

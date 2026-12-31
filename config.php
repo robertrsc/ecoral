@@ -134,6 +134,8 @@ function has_permission($permission, $user = null) {
     if (!$user) return false;
     
     if ($user['role'] === 'superadmin') return true;
+    if ($permission === 'manage_schedule' && !choir_has_plan_feature($user['choir_id'], 'schedule')) return false;
+    if ($permission === 'manage_files' && !choir_has_plan_feature($user['choir_id'], 'files')) return false;
     
     $userPerms = user_permissions($user);
     return in_array($permission, $userPerms);
@@ -146,6 +148,45 @@ function require_permission($permission) {
         set_flash_message('error', 'Você não tem permissão para acessar esta área ou realizar esta operação.');
         header("Location: dashboard.php");
         exit;
+    }
+}
+
+// Um coral sem plano mantém as condições anteriores até receber um plano.
+function choir_has_plan_feature($choirId, $feature) {
+    global $pdo;
+    if (!in_array($feature, ['schedule', 'files'], true) || (int)$choirId <= 0) return false;
+    try {
+        $stmt = $pdo->prepare("SELECT c.id, c.plan_id, p.has_schedule, p.has_files
+                               FROM choirs c LEFT JOIN plans p ON p.id = c.plan_id WHERE c.id = ?");
+        $stmt->execute([(int)$choirId]);
+        $choir = $stmt->fetch();
+        if (!$choir) return false;
+        if ($choir['plan_id'] === null) return true;
+        return (bool)$choir['has_' . $feature];
+    } catch (PDOException $e) {
+        // Apenas a ausência da nova tabela/coluna indica uma instalação ainda não sincronizada.
+        return in_array((string)$e->getCode(), ['42S02', '42S22'], true);
+    }
+}
+
+function require_choir_plan_feature($choirId, $feature) {
+    if (is_superadmin() || choir_has_plan_feature($choirId, $feature)) return;
+    set_flash_message('error', 'Esta funcionalidade não está incluída no plano do seu coral.');
+    header('Location: dashboard.php');
+    exit;
+}
+
+// Deve ser chamado antes de criar ou transferir um membro. Inclui cadastros pendentes.
+function assert_member_capacity(PDO $pdo, $choirId) {
+    $stmt = $pdo->prepare("SELECT p.max_members FROM choirs c LEFT JOIN plans p ON p.id = c.plan_id WHERE c.id = ? FOR UPDATE");
+    $stmt->execute([(int)$choirId]);
+    $limit = $stmt->fetchColumn();
+    if ($limit === false) throw new Exception('Coral não encontrado.');
+    if ($limit === null) return;
+    $stmtCount = $pdo->prepare("SELECT COUNT(*) FROM users WHERE choir_id = ? AND role = 'membro'");
+    $stmtCount->execute([(int)$choirId]);
+    if ((int)$stmtCount->fetchColumn() >= (int)$limit) {
+        throw new Exception('O coral atingiu o limite de ' . (int)$limit . ' membros do plano.');
     }
 }
 

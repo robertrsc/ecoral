@@ -228,6 +228,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                         
                         <?php if (is_superadmin()): ?>
                             <a href="choirs.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Corais</a>
+                            <a href="plans.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Planos</a>
                             <a href="users.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Usuários</a>
                             <a href="members.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Membros</a>
                             <a href="smtp-settings.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">SMTP</a>
@@ -256,8 +257,8 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                             <?php endif; ?>
                             
                             <!-- Agenda e Arquivos para todos os membros e equipe -->
-                            <a href="schedule.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Agenda</a>
-                            <a href="files.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Arquivos</a>
+                            <?php if (choir_has_plan_feature($loggedUser['choir_id'], 'schedule')): ?><a href="schedule.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Agenda</a><?php endif; ?>
+                            <?php if (choir_has_plan_feature($loggedUser['choir_id'], 'files')): ?><a href="files.php" class="px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-coral-500 dark:text-slate-300 dark:hover:text-coral-400 transition-colors">Arquivos</a><?php endif; ?>
                             
                             <?php if (has_permission('manage_financial')): ?>
                                 <a href="financial-reset.php" class="px-3 py-2 rounded-md text-sm font-medium text-rose-500 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300 transition-colors" title="Reset Financeiro">🗑️ Reset</a>
@@ -360,6 +361,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                         
                         <?php if (is_superadmin()): ?>
                             <a href="choirs.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Corais</a>
+                            <a href="plans.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Planos</a>
                             <a href="users.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Usuários</a>
                             <a href="members.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Membros</a>
                             <a href="smtp-settings.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">SMTP</a>
@@ -386,8 +388,8 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                                 <a href="payments.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Pagamentos</a>
                             <?php endif; ?>
                             
-                            <a href="schedule.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Agenda</a>
-                            <a href="files.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Arquivos</a>
+                            <?php if (choir_has_plan_feature($loggedUser['choir_id'], 'schedule')): ?><a href="schedule.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Agenda</a><?php endif; ?>
+                            <?php if (choir_has_plan_feature($loggedUser['choir_id'], 'files')): ?><a href="files.php" class="block px-3 py-2 rounded-md text-base font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800">Arquivos</a><?php endif; ?>
                             
                             <?php if (has_permission('manage_financial')): ?>
                                 <a href="financial-reset.php" class="block px-3 py-2 rounded-md text-base font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20">🗑️ Reset Financeiro</a>

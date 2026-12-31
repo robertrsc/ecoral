@@ -16,6 +16,7 @@ if (is_superadmin()) {
 } else {
     $choir_id = $user['choir_id'];
 }
+require_choir_plan_feature($choir_id, 'schedule');
 
 // AJAX: Buscar lista de respostas de presença
 if (isset($_GET['ajax_action']) && $_GET['ajax_action'] === 'get_event_responses') {

@@ -447,6 +447,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'import') {
             }
 
             try {
+                if ((int)$existing['choir_id'] !== $choir_id) {
+                    $pdo->beginTransaction();
+                    assert_member_capacity($pdo, $choir_id);
+                }
                 if (!empty($password)) {
                     $hashedPassword = password_hash($password, PASSWORD_BCRYPT);
                     $stmtUpd = $pdo->prepare("UPDATE users SET choir_id = ?, name = ?, email = ?, phone = ?, voice_type = ?, member_code = ?, username = ?, password = ?, status = ?, balance = ?, cpf = ?, rg = ?, address = ?, address_number = ?, address_neighborhood = ?, address_zip_code = ?, address_city = ?, address_state = ? WHERE id = ?");
@@ -455,13 +459,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'import') {
                     $stmtUpd = $pdo->prepare("UPDATE users SET choir_id = ?, name = ?, email = ?, phone = ?, voice_type = ?, member_code = ?, username = ?, status = ?, balance = ?, cpf = ?, rg = ?, address = ?, address_number = ?, address_neighborhood = ?, address_zip_code = ?, address_city = ?, address_state = ? WHERE id = ?");
                     $stmtUpd->execute([$choir_id, $name, $email, $phone, $voice_type, $member_code, $username, $status, $balance, $cpf, $rg, $address, $address_number, $address_neighborhood, $address_zip_code, $address_city, $address_state, $member_id]);
                 }
+                if ($pdo->inTransaction()) $pdo->commit();
 
                 if ($status === 'active') {
                     sync_recurring_billings($pdo, $choir_id, $member_id);
                 }
 
                 $updated_count++;
-            } catch (PDOException $e) {
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
                 $errors[] = "Linha $rowNumber: Erro ao atualizar membro ID $member_id: " . $e->getMessage();
             }
 
@@ -501,6 +507,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'import') {
             }
 
             // Gerar senha aleatória única se não fornecida no arquivo
+            $generatedPassword = null;
             if (!empty($password)) {
                 $passToHash = $password;
             } else {
@@ -510,27 +517,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'import') {
                 for ($i = 0; $i < 8; $i++) {
                     $passToHash .= $randomChars[random_int(0, $maxIdx)];
                 }
-                $generatedCredentials[] = [
-                    'name' => $name,
-                    'username' => $username,
-                    'password' => $passToHash
-                ];
+                $generatedPassword = $passToHash;
             }
 
             $hashedPassword = password_hash($passToHash, PASSWORD_BCRYPT);
             $member_code = get_or_generate_member_code($pdo, $voice_type, $choir_id);
 
             try {
+                $pdo->beginTransaction();
+                assert_member_capacity($pdo, $choir_id);
                 $stmtIns = $pdo->prepare("INSERT INTO users (choir_id, name, email, phone, voice_type, member_code, username, password, role, status, balance, cpf, rg, address, address_number, address_neighborhood, address_zip_code, address_city, address_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'membro', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
                 $stmtIns->execute([$choir_id, $name, $email, $phone, $voice_type, $member_code, $username, $hashedPassword, $status, $balance, $cpf, $rg, $address, $address_number, $address_neighborhood, $address_zip_code, $address_city, $address_state]);
                 $new_member_id = $pdo->lastInsertId();
+                $pdo->commit();
 
                 if ($status === 'active') {
                     sync_recurring_billings($pdo, $choir_id, $new_member_id);
                 }
 
+                if ($generatedPassword !== null) {
+                    $generatedCredentials[] = ['name' => $name, 'username' => $username, 'password' => $generatedPassword];
+                }
                 $created_count++;
-            } catch (PDOException $e) {
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
                 $errors[] = "Linha $rowNumber: Erro ao cadastrar novo membro '$name': " . $e->getMessage();
             }
         }
@@ -631,11 +641,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (empty($password)) {
                         $error = 'A senha é obrigatória para novos membros.';
                     } else {
+                        $pdo->beginTransaction();
+                        assert_member_capacity($pdo, $choir_id);
                         $member_code = get_or_generate_member_code($pdo, $voice_type, $choir_id);
                         $hashedPassword = password_hash($password, PASSWORD_BCRYPT);
                         $stmt = $pdo->prepare("INSERT INTO users (choir_id, name, email, phone, voice_type, member_code, username, password, role, permissions, status, balance, cpf, rg, address, address_number, address_neighborhood, address_zip_code, address_city, address_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'membro', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
                         $stmt->execute([$choir_id, $name, $email, $phone, $voice_type, $member_code, $username, $hashedPassword, $permissions_json, $status, $balance, $cpf, $rg, $address, $address_number, $address_neighborhood, $address_zip_code, $address_city, $address_state]);
                         $new_member_id = $pdo->lastInsertId();
+                        $pdo->commit();
                         if ($status === 'active') {
                             sync_recurring_billings($pdo, $choir_id, $new_member_id);
                         }
@@ -659,6 +672,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $stmtOld = $pdo->prepare("SELECT choir_id, voice_type, member_code FROM users WHERE id = ?");
                     $stmtOld->execute([$edit_id]);
                     $old_member = $stmtOld->fetch();
+                    if (!$old_member) throw new Exception('Membro não encontrado.');
+                    if ((int)$old_member['choir_id'] !== $choir_id) {
+                        $pdo->beginTransaction();
+                        assert_member_capacity($pdo, $choir_id);
+                    }
                     
                     $member_code = $old_member['member_code'];
                     if (!$member_code || $old_member['choir_id'] != $choir_id || $old_member['voice_type'] != $voice_type) {
@@ -673,6 +691,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $stmt = $pdo->prepare("UPDATE users SET choir_id = ?, name = ?, email = ?, phone = ?, voice_type = ?, member_code = ?, username = ?, permissions = ?, status = ?, balance = ?, cpf = ?, rg = ?, address = ?, address_number = ?, address_neighborhood = ?, address_zip_code = ?, address_city = ?, address_state = ? WHERE id = ?");
                         $stmt->execute([$choir_id, $name, $email, $phone, $voice_type, $member_code, $username, $permissions_json, $status, $balance, $cpf, $rg, $address, $address_number, $address_neighborhood, $address_zip_code, $address_city, $address_state, $edit_id]);
                     }
+                    if ($pdo->inTransaction()) $pdo->commit();
                     if ($status === 'active') {
                         sync_recurring_billings($pdo, $choir_id, $edit_id);
                     }
@@ -680,8 +699,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header("Location: members.php");
                     exit;
                 }
-            } catch (PDOException $e) {
-                $error = 'Erro ao salvar membro: ' . $e->getMessage();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                $error = $e instanceof PDOException ? 'Erro ao salvar membro: ' . $e->getMessage() : $e->getMessage();
             }
         }
     }

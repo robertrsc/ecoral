@@ -7,11 +7,20 @@ $error = null;
 $success = null;
 $action = $_GET['action'] ?? 'list';
 $edit_id = intval($_GET['id'] ?? 0);
+$availablePlans = [];
+try {
+    $availablePlans = $pdo->query('SELECT id, name, max_members, has_schedule, has_files FROM plans ORDER BY max_members, name')->fetchAll();
+} catch (PDOException $e) {
+    // A tela de sincronização criará a tabela na primeira instalação.
+}
+$planNames = array_column($availablePlans, 'name', 'id');
+$planLimits = array_column($availablePlans, 'max_members', 'id');
 
 // Inserir / Atualizar
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $name = trim($_POST['name'] ?? '');
     $description = trim($_POST['description'] ?? '');
+    $planId = (int)($_POST['plan_id'] ?? 0);
     
     $logo_filename = null;
     if ($action === 'edit' && $edit_id > 0) {
@@ -46,9 +55,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     
     $code = strtoupper(trim($_POST['code'] ?? ''));
-    if (empty($name)) {
+    if ($planId > 0 && !isset($planNames[$planId])) {
+        $error = 'Selecione um plano válido.';
+    } elseif ($action === 'new' && $availablePlans && $planId === 0) {
+        $error = 'Selecione um plano para o novo coral.';
+    } elseif (empty($name)) {
         $error = 'O nome do coral é obrigatório.';
-    } else {
+    } elseif ($action === 'edit' && $edit_id > 0 && $planId > 0) {
+        $stmtCount = $pdo->prepare("SELECT COUNT(*) FROM users WHERE choir_id = ? AND role = 'membro'");
+        $stmtCount->execute([$edit_id]);
+        $memberCount = (int)$stmtCount->fetchColumn();
+        if ($memberCount > (int)$planLimits[$planId]) {
+            $error = "Este coral possui $memberCount membros. Selecione um plano com capacidade suficiente.";
+        }
+    }
+    if (!$error) {
         // Validar/Gerar código do coral
         if (empty($code)) {
             $chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -78,14 +99,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$error) {
         try {
             if ($action === 'new') {
-                $stmt = $pdo->prepare("INSERT INTO choirs (name, code, description, logo) VALUES (?, ?, ?, ?)");
-                $stmt->execute([$name, $code, $description, $logo_filename]);
+                $stmt = $pdo->prepare("INSERT INTO choirs (name, code, description, logo, plan_id) VALUES (?, ?, ?, ?, ?)");
+                $stmt->execute([$name, $code, $description, $logo_filename, $planId ?: null]);
                 set_flash_message('success', "Coral '$name' cadastrado com sucesso.");
                 header("Location: choirs.php");
                 exit;
             } elseif ($action === 'edit' && $edit_id > 0) {
-                $stmt = $pdo->prepare("UPDATE choirs SET name = ?, code = ?, description = ?, logo = ? WHERE id = ?");
-                $stmt->execute([$name, $code, $description, $logo_filename, $edit_id]);
+                $stmt = $pdo->prepare("UPDATE choirs SET name = ?, code = ?, description = ?, logo = ?, plan_id = ? WHERE id = ?");
+                $stmt->execute([$name, $code, $description, $logo_filename, $planId ?: null, $edit_id]);
                 set_flash_message('success', "Coral '$name' atualizado com sucesso.");
                 header("Location: choirs.php");
                 exit;
@@ -210,6 +231,17 @@ require_once __DIR__ . '/layout_header.php';
                           class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-coral-500 dark:text-white transition-all"
                           placeholder="Fale brevemente sobre o coral, repertório principal, ensaios, etc."><?= htmlspecialchars($choir_data['description'] ?? '') ?></textarea>
             </div>
+
+            <div>
+                <label for="plan_id" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Plano<?= $action === 'new' && $availablePlans ? ' *' : '' ?></label>
+                <select name="plan_id" id="plan_id" <?= $action === 'new' && $availablePlans ? 'required' : '' ?> class="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg dark:text-white">
+                    <option value=""><?= $action === 'edit' ? 'Sem plano (condições anteriores)' : 'Selecione um plano' ?></option>
+                    <?php foreach ($availablePlans as $plan): ?>
+                        <option value="<?= (int)$plan['id'] ?>" <?= (int)($choir_data['plan_id'] ?? 0) === (int)$plan['id'] ? 'selected' : '' ?>><?= htmlspecialchars($plan['name']) ?> — até <?= (int)$plan['max_members'] ?> membros<?= $plan['has_schedule'] ? ', Agenda' : '' ?><?= $plan['has_files'] ? ', Arquivos' : '' ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <a href="plans.php" class="block mt-1 text-xs text-coral-600">Gerenciar planos</a>
+            </div>
             
             <div>
                 <label for="logo_file" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Logomarca do Coral</label>
@@ -253,6 +285,7 @@ require_once __DIR__ . '/layout_header.php';
                             <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">ID</th>
                             <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Nome</th>
                             <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Descrição</th>
+                            <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Plano</th>
                             <th class="px-6 py-3 text-center text-xs font-semibold text-slate-500 uppercase tracking-wider">Staff / Cantores</th>
                             <th class="px-6 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wider">Ações</th>
                         </tr>
@@ -294,9 +327,10 @@ require_once __DIR__ . '/layout_header.php';
                                     </div>
                                 </td>
                                 <td class="px-6 py-4 text-sm text-slate-500 max-w-xs truncate"><?= htmlspecialchars($c['description'] ?? 'Sem descrição.') ?></td>
+                                <td class="px-6 py-4 text-sm text-slate-500"><?= htmlspecialchars($planNames[$c['plan_id'] ?? 0] ?? 'Sem plano') ?></td>
                                 <td class="px-6 py-4 whitespace-nowrap text-center text-sm text-slate-500">
                                     <span class="px-2 py-1 bg-indigo-50 dark:bg-indigo-950/20 text-indigo-600 dark:text-indigo-400 font-semibold rounded text-xs"><?= $c['staff_count'] ?> admins</span>
-                                    <span class="px-2 py-1 bg-teal-50 dark:bg-teal-950/20 text-teal-600 dark:text-teal-400 font-semibold rounded text-xs"><?= $c['singer_count'] ?> cantores</span>
+                                    <span class="px-2 py-1 bg-teal-50 dark:bg-teal-950/20 text-teal-600 dark:text-teal-400 font-semibold rounded text-xs"><?= $c['singer_count'] ?><?= isset($planLimits[$c['plan_id'] ?? 0]) ? ' / ' . (int)$planLimits[$c['plan_id']] : '' ?> cantores</span>
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-right text-xs font-medium space-x-2">
                                     <a href="choirs.php?action=edit&id=<?= $c['id'] ?>" class="text-coral-500 hover:text-coral-600 font-bold">Editar</a>
