@@ -49,6 +49,18 @@ function valid_external_video_url($url) {
         && !empty($parts['host']) && !isset($parts['user']) && !isset($parts['pass']);
 }
 
+function file_edit_payload($file) {
+    return htmlspecialchars(json_encode([
+        'id' => (int)$file['id'],
+        'title' => $file['title'],
+        'file_type' => $file['file_type'],
+        'target_type' => $file['target_type'],
+        'target_voice_type' => $file['target_voice_type'],
+        'target_member_id' => $file['target_member_id'],
+        'external_url' => $file['external_url'],
+    ], JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8');
+}
+
 // Helper: obter ícone e cor por tipo
 function get_file_type_meta($ext) {
     $ext = strtolower($ext);
@@ -78,7 +90,7 @@ function get_file_type_meta($ext) {
 }
 
 // ----------------------------------------------
-// CONTROLADOR DE AÇÕES (UPLOAD, DOWNLOAD, EXCLUSÃO)
+// CONTROLADOR DE AÇÕES (UPLOAD, EDIÇÃO, DOWNLOAD, EXCLUSÃO)
 // ----------------------------------------------
 
 $action = $_GET['action'] ?? 'list';
@@ -163,6 +175,73 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'reass
             $pdo->commit();
             set_flash_message('success', 'Proprietário do arquivo atualizado.');
             $choir_id = (int)$fileToTransfer['choir_id'];
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            set_flash_message('error', $e->getMessage());
+        }
+    }
+    header('Location: files.php' . ($choir_id > 0 ? '?choir_id=' . $choir_id : ''));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit_file') {
+    if (!has_permission('manage_files') || !hash_equals($_SESSION['file_owner_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        set_flash_message('error', 'Acesso negado ou sessão expirada.');
+    } else {
+        try {
+            $fileId = filter_var($_POST['file_id'] ?? null, FILTER_VALIDATE_INT);
+            $title = trim((string)($_POST['title'] ?? ''));
+            $targetType = (string)($_POST['target_type'] ?? '');
+            if (!$fileId || $fileId < 1 || $choir_id < 1) {
+                throw new RuntimeException('Selecione um arquivo válido deste coral.');
+            }
+            if ($title === '' || mb_strlen($title) > 255) {
+                throw new RuntimeException('Informe um título de até 255 caracteres.');
+            }
+            if (!in_array($targetType, ['all', 'voice_type', 'member', 'admin_only'], true)) {
+                throw new RuntimeException('Selecione um público válido.');
+            }
+
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('SELECT file_type FROM shared_files WHERE id = ? AND choir_id = ? FOR UPDATE');
+            $stmt->execute([$fileId, $choir_id]);
+            $fileType = $stmt->fetchColumn();
+            if ($fileType === false) {
+                throw new RuntimeException('Arquivo não encontrado neste coral.');
+            }
+
+            $voiceType = null;
+            $memberId = null;
+            if ($targetType === 'voice_type') {
+                $voiceType = (string)($_POST['target_voice_type'] ?? '');
+                if (!in_array($voiceType, ['Soprano', 'Contralto', 'Tenor', 'Baixo'], true)) {
+                    throw new RuntimeException('Selecione um naipe válido.');
+                }
+            } elseif ($targetType === 'member') {
+                $memberId = filter_var($_POST['target_member_id'] ?? null, FILTER_VALIDATE_INT);
+                if (!$memberId || $memberId < 1) {
+                    throw new RuntimeException('Selecione um membro do coral.');
+                }
+                $stmt = $pdo->prepare("SELECT id FROM users WHERE id = ? AND choir_id = ? AND role = 'membro' AND status = 'active'");
+                $stmt->execute([$memberId, $choir_id]);
+                if (!$stmt->fetchColumn()) {
+                    throw new RuntimeException('O destinatário precisa ser um membro ativo deste coral.');
+                }
+            }
+
+            if ($fileType === 'video_url') {
+                $externalUrl = trim((string)($_POST['external_url'] ?? ''));
+                if (!valid_external_video_url($externalUrl)) {
+                    throw new RuntimeException('Informe uma URL de vídeo HTTP ou HTTPS válida.');
+                }
+                $stmt = $pdo->prepare('UPDATE shared_files SET title = ?, target_type = ?, target_voice_type = ?, target_member_id = ?, external_url = ?, original_name = ? WHERE id = ? AND choir_id = ?');
+                $stmt->execute([$title, $targetType, $voiceType, $memberId, $externalUrl, parse_url($externalUrl, PHP_URL_HOST), $fileId, $choir_id]);
+            } else {
+                $stmt = $pdo->prepare('UPDATE shared_files SET title = ?, target_type = ?, target_voice_type = ?, target_member_id = ? WHERE id = ? AND choir_id = ?');
+                $stmt->execute([$title, $targetType, $voiceType, $memberId, $fileId, $choir_id]);
+            }
+            $pdo->commit();
+            set_flash_message('success', 'Detalhes do item atualizados.');
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             set_flash_message('error', $e->getMessage());
@@ -766,6 +845,8 @@ require_once __DIR__ . '/layout_header.php';
                             <?php endif; ?>
 
                             <?php if (has_permission('manage_files')): ?>
+                                <button type="button" data-file="<?= file_edit_payload($f) ?>" onclick="openEditFile(JSON.parse(this.dataset.file))"
+                                        class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white text-xs font-semibold" title="Editar detalhes">✏️ Editar</button>
                                 <a href="files.php?action=delete&id=<?= $f['id'] ?><?= is_superadmin() ? '&choir_id='.$choir_id : '' ?>"
                                    onclick="return confirm('Deseja realmente excluir este arquivo?')"
                                    class="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20 transition-colors"
@@ -933,6 +1014,8 @@ require_once __DIR__ . '/layout_header.php';
                                     <?php endif; ?>
                                     
                                     <?php if (has_permission('manage_files')): ?>
+                                        <button type="button" data-file="<?= file_edit_payload($f) ?>" onclick="openEditFile(JSON.parse(this.dataset.file))"
+                                                class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white" title="Editar detalhes">✏️ Editar</button>
                                         <a href="files.php?action=delete&id=<?= $f['id'] ?><?= is_superadmin() ? '&choir_id='.$choir_id : '' ?>"
                                            onclick="return confirm('Deseja realmente excluir este arquivo compartilhado? Ele será removido permanentemente de nossos servidores.')"
                                            class="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/20 dark:text-red-400 transition-colors"
@@ -1044,7 +1127,87 @@ require_once __DIR__ . '/layout_header.php';
         </div>
     </div>
 
+    <div id="modal-edit-file" class="fixed inset-0 z-50 overflow-y-auto hidden" role="dialog" aria-modal="true" aria-labelledby="edit-file-heading">
+        <div class="flex min-h-screen items-center justify-center px-4 py-8">
+            <div class="fixed inset-0 bg-slate-900/80 backdrop-blur-sm" onclick="closeEditFile()"></div>
+            <div class="relative w-full max-w-lg rounded-2xl bg-white dark:bg-slate-800 p-6 shadow-xl">
+                <div class="mb-4 flex items-center justify-between">
+                    <h3 id="edit-file-heading" class="text-lg font-bold text-slate-900 dark:text-white">Editar item do acervo</h3>
+                    <button type="button" onclick="closeEditFile()" aria-label="Fechar" class="text-slate-500 dark:text-slate-300">✕</button>
+                </div>
+                <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="space-y-4">
+                    <input type="hidden" name="action" value="edit_file">
+                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="file_id" id="edit_file_id">
+                    <div>
+                        <label for="edit_title" class="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">Título *</label>
+                        <input id="edit_title" name="title" type="text" maxlength="255" required class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                    </div>
+                    <div id="edit_url_container" class="hidden">
+                        <label for="edit_external_url" class="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">URL do vídeo *</label>
+                        <input id="edit_external_url" name="external_url" type="url" maxlength="2048" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                    </div>
+                    <div>
+                        <label for="edit_target_type" class="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">Disponível para</label>
+                        <select id="edit_target_type" name="target_type" onchange="toggleEditTarget(this.value)" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                            <option value="all">Todos os membros do coral</option>
+                            <option value="voice_type">Naipe específico</option>
+                            <option value="member">Membro específico</option>
+                            <option value="admin_only">Somente gestão</option>
+                        </select>
+                    </div>
+                    <div id="edit_voice_container" class="hidden">
+                        <label for="edit_target_voice_type" class="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">Naipe</label>
+                        <select id="edit_target_voice_type" name="target_voice_type" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                            <option value="Soprano">Soprano</option><option value="Contralto">Contralto</option>
+                            <option value="Tenor">Tenor</option><option value="Baixo">Baixo</option>
+                        </select>
+                    </div>
+                    <div id="edit_member_container" class="hidden">
+                        <label for="edit_target_member_id" class="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">Membro</label>
+                        <select id="edit_target_member_id" name="target_member_id" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                            <option value="">Selecione...</option>
+                            <?php foreach ($members as $m): ?>
+                                <option value="<?= (int)$m['id'] ?>"><?= htmlspecialchars($m['name'], ENT_QUOTES, 'UTF-8') ?> (<?= htmlspecialchars($m['voice_type'] ?? 'Sem naipe', ENT_QUOTES, 'UTF-8') ?>)</option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="flex justify-end gap-2 pt-2">
+                        <button type="button" onclick="closeEditFile()" class="rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 dark:bg-slate-700 dark:text-white">Cancelar</button>
+                        <button type="submit" class="rounded-lg bg-coral-500 px-4 py-2 text-sm font-semibold text-white">Salvar alterações</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <script>
+    function openEditFile(file) {
+        document.getElementById('edit_file_id').value = file.id;
+        document.getElementById('edit_title').value = file.title || '';
+        const isLink = file.file_type === 'video_url';
+        document.getElementById('edit_url_container').classList.toggle('hidden', !isLink);
+        const urlInput = document.getElementById('edit_external_url');
+        urlInput.value = isLink ? (file.external_url || '') : '';
+        urlInput.required = isLink;
+        document.getElementById('edit_target_type').value = file.target_type || 'all';
+        document.getElementById('edit_target_voice_type').value = file.target_voice_type || 'Soprano';
+        document.getElementById('edit_target_member_id').value = file.target_member_id || '';
+        toggleEditTarget(document.getElementById('edit_target_type').value);
+        document.getElementById('modal-edit-file').classList.remove('hidden');
+        document.getElementById('edit_title').focus();
+    }
+
+    function closeEditFile() {
+        document.getElementById('modal-edit-file').classList.add('hidden');
+    }
+
+    function toggleEditTarget(type) {
+        document.getElementById('edit_voice_container').classList.toggle('hidden', type !== 'voice_type');
+        document.getElementById('edit_member_container').classList.toggle('hidden', type !== 'member');
+        document.getElementById('edit_target_member_id').required = type === 'member';
+    }
+
     function openUploadModal() {
         document.getElementById('modal-upload-file').classList.remove('hidden');
     }
