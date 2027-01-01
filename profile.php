@@ -8,8 +8,63 @@ require_once __DIR__ . '/layout_header.php';
 $user = get_logged_user();
 $error = null;
 $success = null;
+$linkError = null;
+$linkSuccess = null;
+$memberLinks = [];
+$linksAvailable = false;
+if ($user['role'] === 'membro') {
+    try {
+        $linksAvailable = (bool) $pdo->query("SHOW TABLES LIKE 'member_links'")->fetchColumn();
+    } catch (PDOException $e) {
+        $linksAvailable = false;
+    }
+    if (empty($_SESSION['member_link_csrf'])) {
+        $_SESSION['member_link_csrf'] = bin2hex(random_bytes(32));
+    }
+}
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['profile_action'] ?? '', ['add_link', 'remove_link'], true)) {
+    if ($user['role'] !== 'membro' || !$linksAvailable) {
+        $linkError = 'Os vínculos entre coralistas ainda não estão disponíveis. Solicite a sincronização do banco.';
+    } elseif (!hash_equals($_SESSION['member_link_csrf'], (string) ($_POST['csrf_token'] ?? ''))) {
+        $linkError = 'A sessão expirou. Atualize a página e tente novamente.';
+    } else {
+        try {
+            if ($_POST['profile_action'] === 'add_link') {
+                $linkedCode = trim((string) ($_POST['linked_member_code'] ?? ''));
+                $relationship = trim((string) ($_POST['relationship'] ?? ''));
+                if ($linkedCode === '' || $relationship === '' || mb_strlen($relationship) > 50) {
+                    $linkError = 'Informe o código e um vínculo de até 50 caracteres.';
+                } else {
+                    $stmtTarget = $pdo->prepare("SELECT id FROM users WHERE member_code = ? AND choir_id = ? AND role = 'membro' AND status = 'active' LIMIT 1");
+                    $stmtTarget->execute([$linkedCode, $user['choir_id']]);
+                    $targetId = $stmtTarget->fetchColumn();
+                    if (!$targetId || (int) $targetId === (int) $user['id']) {
+                        $linkError = 'Informe o código de outro coralista ativo do mesmo coral.';
+                    } else {
+                        $stmtLink = $pdo->prepare("INSERT INTO member_links (member_id, linked_member_id, relationship) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE relationship = VALUES(relationship)");
+                        $stmtLink->execute([$user['id'], $targetId, $relationship]);
+                        $linkSuccess = 'Vínculo salvo com sucesso.';
+                    }
+                }
+            } else {
+                $linkId = filter_var($_POST['link_id'] ?? null, FILTER_VALIDATE_INT);
+                if (!$linkId) {
+                    $linkError = 'Vínculo inválido.';
+                } else {
+                    $stmtRemove = $pdo->prepare('DELETE FROM member_links WHERE id = ? AND member_id = ?');
+                    $stmtRemove->execute([$linkId, $user['id']]);
+                    $linkSuccess = 'Vínculo removido.';
+                }
+            }
+        } catch (PDOException $e) {
+            $linkError = 'Não foi possível salvar o vínculo. Tente novamente.';
+            error_log('Perfil: erro ao alterar vínculo de coralistas: ' . $e->getMessage());
+        }
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['profile_action'] ?? 'save_profile') === 'save_profile') {
     $name = trim($_POST['name'] ?? '');
     $email = trim($_POST['email'] ?? '');
     $phone = trim($_POST['phone'] ?? '');
@@ -76,6 +131,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
+    }
+}
+
+if ($user['role'] === 'membro' && $linksAvailable) {
+    try {
+        $stmtLinks = $pdo->prepare("SELECT ml.id, ml.relationship, u.name, u.member_code
+                                    FROM member_links ml JOIN users u ON u.id = ml.linked_member_id
+                                    WHERE ml.member_id = ? AND u.choir_id = ? AND u.role = 'membro' AND u.status = 'active'
+                                    ORDER BY u.name");
+        $stmtLinks->execute([$user['id'], $user['choir_id']]);
+        $memberLinks = $stmtLinks->fetchAll();
+    } catch (PDOException $e) {
+        $linkError = 'Não foi possível carregar os vínculos.';
+        error_log('Perfil: erro ao carregar vínculos de coralistas: ' . $e->getMessage());
     }
 }
 ?>
@@ -286,6 +355,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         </form>
     </div>
+    <?php if ($user['role'] === 'membro'): ?>
+        <div class="mt-6 bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700/50 p-6 md:p-8">
+            <h2 class="text-base font-bold font-outfit text-slate-800 dark:text-white mb-2">Coralistas vinculados</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-5">Cadastre pessoas do seu coral cujas mensalidades você costuma pagar. O código delas aparecerá como sugestão ao enviar um comprovante.</p>
+            <?php if ($linkSuccess): ?><p class="mb-4 text-sm text-emerald-700 dark:text-emerald-300"><?= htmlspecialchars($linkSuccess) ?></p><?php endif; ?>
+            <?php if ($linkError): ?><p class="mb-4 text-sm text-rose-700 dark:text-rose-300"><?= htmlspecialchars($linkError) ?></p><?php endif; ?>
+            <?php if (!$linksAvailable): ?>
+                <p class="text-xs text-amber-700 dark:text-amber-300">Esta função estará disponível após a sincronização do banco de dados.</p>
+            <?php else: ?>
+                <?php if ($memberLinks): ?>
+                    <ul class="space-y-2 mb-5">
+                        <?php foreach ($memberLinks as $link): ?>
+                            <li class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-xs">
+                                <span class="text-slate-700 dark:text-slate-200"><strong><?= htmlspecialchars($link['name']) ?></strong> · <?= htmlspecialchars($link['relationship']) ?> · <code><?= htmlspecialchars($link['member_code']) ?></code></span>
+                                <form action="profile.php" method="POST">
+                                    <input type="hidden" name="profile_action" value="remove_link">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['member_link_csrf']) ?>">
+                                    <input type="hidden" name="link_id" value="<?= (int) $link['id'] ?>">
+                                    <button type="submit" class="font-semibold text-rose-600 hover:underline">Remover</button>
+                                </form>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+                <form action="profile.php" method="POST" class="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+                    <input type="hidden" name="profile_action" value="add_link">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['member_link_csrf']) ?>">
+                    <div>
+                        <label for="linked_member_code" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Código do outro coralista</label>
+                        <input id="linked_member_code" name="linked_member_code" type="text" maxlength="100" required placeholder="Ex: B15612" class="w-full px-3 py-2 text-sm rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 dark:text-white uppercase">
+                    </div>
+                    <div>
+                        <label for="relationship" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Qual é o vínculo?</label>
+                        <input id="relationship" name="relationship" list="relationship-options" type="text" maxlength="50" required placeholder="Ex: esposa, filho, irmão, amigo" class="w-full px-3 py-2 text-sm rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 dark:text-white">
+                        <datalist id="relationship-options"><option value="Esposa"><option value="Esposo"><option value="Filho"><option value="Filha"><option value="Irmão"><option value="Irmã"><option value="Amigo"><option value="Amiga"></datalist>
+                    </div>
+                    <button type="submit" class="px-4 py-2 bg-coral-500 hover:bg-coral-600 text-white font-semibold text-xs rounded-lg">Salvar vínculo</button>
+                </form>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
 </div>
 
 <script>

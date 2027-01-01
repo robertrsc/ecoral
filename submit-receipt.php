@@ -281,6 +281,22 @@ foreach ($myOpenBillings as &$mob) {
 }
 unset($mob);
 
+// Sugestões opcionais cadastradas pelo próprio coralista no perfil.
+$memberLinks = [];
+try {
+    $stmtLinks = $pdo->prepare("SELECT u.name, u.member_code, ml.relationship
+                                FROM member_links ml JOIN users u ON u.id = ml.linked_member_id
+                                WHERE ml.member_id = ? AND u.choir_id = ? AND u.role = 'membro' AND u.status = 'active'
+                                ORDER BY u.name");
+    $stmtLinks->execute([$user['id'], $user['choir_id']]);
+    $memberLinks = $stmtLinks->fetchAll();
+} catch (PDOException $e) {
+    // Instalações existentes recebem a tabela pela tela de sincronização do banco.
+    if ((string) $e->getCode() !== '42S02') {
+        error_log('Comprovante: erro ao carregar vínculos de coralistas: ' . $e->getMessage());
+    }
+}
+
 // Parâmetros opcionais pré-selecionados via GET (ex: vindo da tabela de pagamentos)
 $preselectBillingId = intval($_GET['billing_id'] ?? 0);
 $preselectAmount = floatval($_GET['amount'] ?? 0);
@@ -560,6 +576,23 @@ require_once __DIR__ . '/layout_header.php';
                     </div>
 
                     <div id="step-2-active-content" class="space-y-4">
+                        <?php if ($memberLinks): ?>
+                            <div class="rounded-xl border border-coral-100 dark:border-coral-900/40 bg-coral-50/60 dark:bg-coral-950/20 p-4">
+                                <p class="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">Sugestões dos seus vínculos</p>
+                                <div class="flex flex-wrap gap-2">
+                                    <?php foreach ($memberLinks as $link): ?>
+                                        <button type="button" data-member-code="<?= htmlspecialchars($link['member_code'], ENT_QUOTES, 'UTF-8') ?>" onclick="selectLinkedMember(this)"
+                                                class="rounded-lg border border-coral-200 dark:border-coral-800 bg-white dark:bg-slate-800 px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:border-coral-500">
+                                            <strong><?= htmlspecialchars($link['name']) ?></strong>
+                                            <span class="block text-[11px] text-slate-500 dark:text-slate-400"><?= htmlspecialchars($link['relationship']) ?> · <?= htmlspecialchars($link['member_code']) ?></span>
+                                        </button>
+                                    <?php endforeach; ?>
+                                </div>
+                                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Selecione uma sugestão para consultar as cobranças dessa pessoa.</p>
+                            </div>
+                        <?php else: ?>
+                            <p class="text-[11px] text-slate-500 dark:text-slate-400">Você pode <a href="profile.php" class="text-coral-600 dark:text-coral-400 font-semibold underline">cadastrar vínculos no seu perfil</a> para encontrar esses códigos mais rápido.</p>
+                        <?php endif; ?>
                         <div>
                             <label for="shared_member_code" class="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
                                 Código do Coralista Beneficiado (Ex: B15612) *
@@ -944,6 +977,13 @@ function handleAmountInput() {
 }
 
 // Busca AJAX do outro coralista
+function selectLinkedMember(button) {
+    const codeInput = document.getElementById('shared_member_code');
+    if (!codeInput) return;
+    codeInput.value = button.dataset.memberCode || '';
+    fetchSharedMember();
+}
+
 function fetchSharedMember() {
     const codeInput = document.getElementById('shared_member_code');
     const resultDiv = document.getElementById('shared-member-result');

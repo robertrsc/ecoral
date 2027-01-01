@@ -110,6 +110,20 @@ function get_db_schema() {
                 CONSTRAINT `fk_users_choir` FOREIGN KEY (`choir_id`) REFERENCES `choirs` (`id`) ON DELETE SET NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ",
+
+        "member_links" => "
+            CREATE TABLE IF NOT EXISTS `member_links` (
+                `id` INT AUTO_INCREMENT PRIMARY KEY,
+                `member_id` INT NOT NULL,
+                `linked_member_id` INT NOT NULL,
+                `relationship` VARCHAR(50) NOT NULL,
+                `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY `uq_member_link` (`member_id`, `linked_member_id`),
+                KEY `idx_member_links_target` (`linked_member_id`),
+                CONSTRAINT `fk_member_links_owner` FOREIGN KEY (`member_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+                CONSTRAINT `fk_member_links_target` FOREIGN KEY (`linked_member_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ",
         
         "billing_items" => "
             CREATE TABLE IF NOT EXISTS `billing_items` (
