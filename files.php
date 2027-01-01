@@ -1,6 +1,7 @@
 <?php
 // files.php
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/lib/orphan_file_recovery.php';
 require_login();
 
 $user = get_logged_user();
@@ -81,6 +82,59 @@ function get_file_type_meta($ext) {
 // ----------------------------------------------
 
 $action = $_GET['action'] ?? 'list';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'recover_orphan') {
+    if (!is_superadmin() || !hash_equals($_SESSION['file_owner_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        set_flash_message('error', 'Acesso negado ou sessão expirada.');
+    } else {
+        try {
+            recover_orphaned_shared_file(
+                $pdo,
+                $storageRoot,
+                (int)$choir_id,
+                (string)($_POST['filename'] ?? ''),
+                (string)($_POST['title'] ?? ''),
+                (string)($_POST['target_type'] ?? 'admin_only')
+            );
+            set_flash_message('success', 'Arquivo recuperado para a gestão do coral.');
+        } catch (Throwable $e) {
+            set_flash_message('error', 'Não foi possível recuperar o arquivo: ' . $e->getMessage());
+        }
+    }
+    header('Location: files.php' . ($choir_id > 0 ? '?choir_id=' . $choir_id : ''));
+    exit;
+}
+
+if ($action === 'preview_orphan') {
+    if (!is_superadmin()) {
+        http_response_code(403);
+        exit('Acesso negado.');
+    }
+    $filename = (string)($_GET['filename'] ?? '');
+    $orphan = null;
+    foreach (orphaned_shared_files($pdo, $storageRoot, (int)$choir_id) as $candidate) {
+        if ($candidate['filename'] === $filename) {
+            $orphan = $candidate;
+            break;
+        }
+    }
+    if (!$orphan) {
+        http_response_code(404);
+        exit('Arquivo não encontrado ou já recuperado.');
+    }
+    $mimeTypes = ['pdf' => 'application/pdf', 'mp3' => 'audio/mpeg', 'ogg' => 'audio/ogg',
+                  'wav' => 'audio/wav', 'm4a' => 'audio/mp4', 'mp4' => 'video/mp4',
+                  'webm' => 'video/webm', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg',
+                  'png' => 'image/png', 'bmp' => 'image/bmp', 'txt' => 'text/plain'];
+    header('Content-Type: ' . ($mimeTypes[$orphan['file_type']] ?? 'application/octet-stream'));
+    header('Content-Disposition: inline; filename="' . $orphan['filename'] . '"');
+    header('Content-Length: ' . $orphan['file_size']);
+    header('Cache-Control: private, no-store');
+    header('X-Content-Type-Options: nosniff');
+    session_write_close();
+    readfile($storageRoot . '/' . (int)$choir_id . '/' . $orphan['filename']);
+    exit;
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'reassign_owner') {
     if (!is_superadmin() || !hash_equals($_SESSION['file_owner_csrf'], (string)($_POST['csrf'] ?? ''))) {
@@ -418,7 +472,11 @@ if ($choir_id > 0) {
 }
 
 $files = [];
+$orphanedFiles = [];
 if ($choir_id > 0) {
+    if (is_superadmin()) {
+        $orphanedFiles = orphaned_shared_files($pdo, $storageRoot, (int)$choir_id);
+    }
     if (!has_permission('manage_files')) {
         // Usuário regular: Filtrar arquivos destinados a ele
         $sql = "SELECT sf.*, COALESCE(u.name, 'Membro removido') as uploader_name
@@ -473,6 +531,30 @@ require_once __DIR__ . '/layout_header.php';
             </div>
         </form>
     </div>
+<?php endif; ?>
+
+<?php if (is_superadmin() && $choir_id > 0 && $orphanedFiles): ?>
+    <section class="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/60 dark:bg-amber-950/20">
+        <h2 class="text-sm font-bold text-amber-900 dark:text-amber-200">Arquivos encontrados no armazenamento sem cadastro (<?= count($orphanedFiles) ?>)</h2>
+        <p class="mt-1 text-xs text-amber-800 dark:text-amber-300">Confira o conteúdo, informe o título e escolha quem poderá acessar. O público original não pode ser recuperado do arquivo físico.</p>
+        <div class="mt-3 space-y-2">
+            <?php foreach ($orphanedFiles as $orphan): ?>
+                <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="POST" class="flex flex-col gap-2 rounded-xl border border-amber-200 bg-white p-3 dark:border-amber-900/50 dark:bg-slate-800 sm:flex-row sm:items-center">
+                    <input type="hidden" name="action" value="recover_orphan">
+                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="filename" value="<?= htmlspecialchars($orphan['filename'], ENT_QUOTES, 'UTF-8') ?>">
+                    <span class="min-w-0 flex-1 truncate text-xs text-slate-600 dark:text-slate-300" title="<?= htmlspecialchars($orphan['filename'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($orphan['filename'], ENT_QUOTES, 'UTF-8') ?> · <?= format_file_size($orphan['file_size']) ?></span>
+                    <a href="files.php?action=preview_orphan&choir_id=<?= (int)$choir_id ?>&filename=<?= rawurlencode($orphan['filename']) ?>" target="_blank" rel="noopener" class="text-xs font-semibold text-amber-800 underline dark:text-amber-300">Visualizar</a>
+                    <input type="text" name="title" required maxlength="255" aria-label="Título do arquivo recuperado" value="<?= htmlspecialchars($orphan['suggested_title'], ENT_QUOTES, 'UTF-8') ?>" class="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white sm:w-60">
+                    <select name="target_type" aria-label="Público do arquivo recuperado" class="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                        <option value="admin_only">Somente gestão</option>
+                        <option value="all">Todos do coral</option>
+                    </select>
+                    <button type="submit" class="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700">Recuperar</button>
+                </form>
+            <?php endforeach; ?>
+        </div>
+    </section>
 <?php endif; ?>
 
 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
@@ -589,6 +671,9 @@ require_once __DIR__ . '/layout_header.php';
                     $nameToShow = $user['role'] === 'membro' ? 'Você' : ($f['member_name'] ?? 'Membro removido');
                     $target_badge = "<span class='px-2 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-700 dark:bg-indigo-950/20 dark:text-indigo-400 font-semibold'>Membro: " . htmlspecialchars($nameToShow) . "</span>";
                     $target_text_search = "membro " . mb_strtolower($nameToShow);
+                } elseif ($f['target_type'] === 'admin_only') {
+                    $target_badge = "<span class='px-2 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300 font-semibold'>Somente gestão</span>";
+                    $target_text_search = "somente gestão administração";
                 }
                 
                 $searchContent = mb_strtolower($f['title'] . ' ' . $f['original_name'] . ' ' . $f['file_type'] . ' ' . $target_text_search . ' ' . $f['uploader_name']);
@@ -744,6 +829,9 @@ require_once __DIR__ . '/layout_header.php';
                                 $nameToShow = $user['role'] === 'membro' ? 'Você' : ($f['member_name'] ?? 'Membro removido');
                                 $target_label = "<span class='px-2.5 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-700 dark:bg-indigo-950/20 dark:text-indigo-400 font-semibold'>Membro: " . htmlspecialchars($nameToShow) . "</span>";
                                 $target_text_search = "membro " . mb_strtolower($nameToShow);
+                            } elseif ($f['target_type'] === 'admin_only') {
+                                $target_label = "<span class='px-2.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300 font-semibold'>Somente gestão</span>";
+                                $target_text_search = "somente gestão administração";
                             }
                             
                             $searchContent = mb_strtolower($f['title'] . ' ' . $f['original_name'] . ' ' . $f['file_type'] . ' ' . $target_text_search . ' ' . $f['uploader_name']);
