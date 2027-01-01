@@ -357,6 +357,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // ----------------------------------------------
 // CARREGAR DADOS E FILTROS DE LISTAGEM
 // ----------------------------------------------
+$choirs = [];
+if (is_superadmin()) {
+    $choirs = $pdo->query("SELECT id, name FROM choirs ORDER BY name ASC")->fetchAll();
+}
+
 $members = [];
 if ($choir_id > 0) {
     // Membros para o seletor admin
