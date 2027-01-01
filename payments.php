@@ -1088,7 +1088,7 @@ require_once __DIR__ . '/layout_header.php';
                                     <?php endif; ?>
                                 <?php else: ?>
                                     <!-- Visualizar Arquivo -->
-                                    <a href="uploads/<?= $rl['filename'] ?>" target="_blank"
+                                    <a href="receipt-file.php?id=<?= (int) $rl['id'] ?>" target="_blank" rel="noopener"
                                        class="text-center px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
                                         📄 Ver Comprovante
                                     </a>

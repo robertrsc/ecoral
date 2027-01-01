@@ -1370,6 +1370,7 @@ function openHistoryModal(billingId) {
                     let icon = '💵';
                     let title = 'Envio de Comprovante';
                     let desc = '';
+                    const receiptNumber = String(p.id).padStart(6, '0');
                     
                     if (p.filename === 'balance_deduction') {
                         icon = '🔄';
@@ -1392,25 +1393,31 @@ function openHistoryModal(billingId) {
                         if (p.status === 'approved') {
                             icon = '✅';
                             title = 'Pagamento Confirmado';
-                            desc = `Comprovante enviado por <strong>${depName}</strong> no valor total de <strong>${p.formatted_amount}</strong> aprovado e homologado pelo administrador.`;
+                            desc = `Comprovante #${receiptNumber} enviado por <strong>${depName}</strong> no valor total de <strong>${p.formatted_amount}</strong> aprovado e homologado pelo administrador.`;
                             if (p.formatted_approved_at) {
                                 desc += ` (Aprovado em ${p.formatted_approved_at})`;
                             }
                         } else if (p.status === 'rejected') {
                             icon = '❌';
                             title = 'Comprovante Rejeitado';
-                            desc = `Comprovante enviado por <strong>${depName}</strong> no valor total de <strong>${p.formatted_amount}</strong> rejeitado pelo administrador.`;
+                            desc = `Comprovante #${receiptNumber} enviado por <strong>${depName}</strong> no valor total de <strong>${p.formatted_amount}</strong> rejeitado pelo administrador.`;
                             if (p.description) {
                                 desc += ` Motivo: <em>"${p.description}"</em>`;
                             }
                         } else {
                             icon = '⏳';
                             title = 'Aguardando Validação';
-                            desc = `Comprovante enviado por <strong>${depName}</strong> no valor total de <strong>${p.formatted_amount}</strong> aguardando verificação do administrador.`;
+                            desc = `Comprovante #${receiptNumber} enviado por <strong>${depName}</strong> no valor total de <strong>${p.formatted_amount}</strong> aguardando verificação do administrador.`;
                         }
                     }
                     
-                    const actionHtml = p.can_revert ? `
+                    const receiptLinkHtml = p.has_receipt_file ? `
+                        <a href="receipt-file.php?id=${encodeURIComponent(p.id)}" target="_blank" rel="noopener"
+                           class="inline-flex mt-2 px-2.5 py-1 text-[11px] font-semibold text-coral-600 dark:text-coral-400 border border-coral-200 dark:border-coral-800 rounded-lg hover:bg-coral-50 dark:hover:bg-coral-950/30">
+                            📄 Ver comprovante #${receiptNumber}
+                        </a>
+                    ` : '';
+                    const actionHtml = receiptLinkHtml + (p.can_revert ? `
                         <div class="mt-2 text-right">
                             <form action="billing.php" method="POST" class="inline" onsubmit="return confirm('Deseja realmente desfazer esta baixa manual? O valor de ${p.formatted_amount} será estornado.');">
                                 <input type="hidden" name="action" value="revert_manual_payment">
@@ -1420,7 +1427,7 @@ function openHistoryModal(billingId) {
                                 </button>
                             </form>
                         </div>
-                    ` : '';
+                    ` : '');
                     
                     timelineHtml += createTimelineItem(icon, title, desc, p.formatted_created_at, actionHtml);
                 });
