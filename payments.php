@@ -729,7 +729,12 @@ if ($showMemberPayments) {
         $scopeCondition = is_superadmin() ? '1=1' : 'u.choir_id = ?';
         $receiptParams = is_superadmin() ? [] : [$user['choir_id']];
         if ($receiptMemberFilter) {
-            $scopeCondition .= ' AND r.member_id = ?';
+            $scopeCondition .= ' AND (r.member_id = ? OR EXISTS (
+                SELECT 1 FROM receipt_billing_items rbi_member
+                JOIN member_billing mb_member ON mb_member.id = rbi_member.member_billing_id
+                WHERE rbi_member.receipt_id = r.id AND mb_member.member_id = ?
+            ))';
+            $receiptParams[] = $receiptMemberFilter;
             $receiptParams[] = $receiptMemberFilter;
         }
         $sql = "SELECT r.*, u.name as member_name, u.email as member_email, c.name as choir_name,
@@ -738,7 +743,12 @@ if ($showMemberPayments) {
                         JOIN member_billing mb ON rbi.member_billing_id = mb.id
                         JOIN billing_items bi ON mb.billing_item_id = bi.id
                         JOIN users u2 ON mb.member_id = u2.id
-                        WHERE rbi.receipt_id = r.id) as linked_items
+                        WHERE rbi.receipt_id = r.id) as linked_items,
+                       (SELECT GROUP_CONCAT(DISTINCT CONCAT(u2.name, IF(COALESCE(u2.member_code, '') = '', '', CONCAT(' (', u2.member_code, ')'))) SEPARATOR ', ')
+                        FROM receipt_billing_items rbi_shared
+                        JOIN member_billing mb_shared ON mb_shared.id = rbi_shared.member_billing_id
+                        JOIN users u2 ON u2.id = mb_shared.member_id
+                        WHERE rbi_shared.receipt_id = r.id AND mb_shared.member_id <> r.member_id) as shared_with
                 FROM receipts r
                 JOIN users u ON r.member_id = u.id
                 LEFT JOIN choirs c ON u.choir_id = c.id
@@ -1019,7 +1029,7 @@ require_once __DIR__ . '/layout_header.php';
 
             <?php if ($showAdminPayments): ?>
                 <form action="payments.php" method="GET" class="mb-5 flex flex-col sm:flex-row sm:items-center gap-2">
-                    <label for="receipt_member_id" class="text-xs font-semibold text-slate-600 dark:text-slate-300">Filtrar por coralista</label>
+                    <label for="receipt_member_id" class="text-xs font-semibold text-slate-600 dark:text-slate-300">Filtrar por coralista (pagador ou beneficiário)</label>
                     <input type="hidden" name="receipt_status" value="<?= htmlspecialchars($receiptStatusFilter, ENT_QUOTES, 'UTF-8') ?>">
                     <?php if ($user['role'] === 'membro'): ?><input type="hidden" name="view" value="admin"><?php endif; ?>
                     <select id="receipt_member_id" name="receipt_member_id" onchange="this.form.submit()"
@@ -1052,9 +1062,12 @@ require_once __DIR__ . '/layout_header.php';
                                 
                                 <?php if ($showAdminPayments): ?>
                                     <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                                        Membro: <?= htmlspecialchars($rl['member_name']) ?> <span class="text-[10px] text-slate-400 font-normal">(<?= htmlspecialchars($rl['member_email']) ?>)</span>
+                                        Pagador: <?= htmlspecialchars($rl['member_name']) ?> <span class="text-[10px] text-slate-400 font-normal">(<?= htmlspecialchars($rl['member_email']) ?>)</span>
                                     </p>
                                     <p class="text-[10px] text-slate-400">Coral: <?= htmlspecialchars($rl['choir_name']) ?></p>
+                                    <?php if (!empty($rl['shared_with'])): ?>
+                                        <p class="text-[10px] text-coral-600 dark:text-coral-400 font-medium">Pagamento compartilhado com: <?= htmlspecialchars($rl['shared_with'], ENT_QUOTES, 'UTF-8') ?></p>
+                                    <?php endif; ?>
                                 <?php endif; ?>
 
                                 <p class="text-xs text-slate-500 dark:text-slate-400">
