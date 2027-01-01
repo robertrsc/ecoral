@@ -1,6 +1,7 @@
 <?php
 // forgot-password.php
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/lib/password_reset_url.php';
 
 $error = null;
 $success = null;
@@ -29,9 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmtUpdate->execute([$token, $expires, $user['id']]);
                 
                 // Monta o link
-                $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' || $_SERVER['SERVER_PORT'] == 443) ? "https://" : "http://";
-                $domain = $_SERVER['HTTP_HOST'];
-                $reset_link = $protocol . $domain . "/www/ecoral/reset-password.php?token=" . $token;
+                $reset_link = password_reset_url($_SERVER, $token);
                 
                 $subject = "Recuperação de Senha - eCoral";
                 $body = "
@@ -43,10 +42,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ";
                 
                 // Tenta enviar o e-mail
-                send_email($email, $user['name'], $subject, $body);
+                $localDebug = password_reset_local_debug_enabled($_SERVER);
+                $sent = send_email($email, $user['name'], $subject, $body, $diagnostic, !$localDebug);
+                if (!$sent) {
+                    error_log('Recuperação de senha: não foi possível enviar o e-mail. ' . ($diagnostic ?? ''));
+                }
                 
-                // Adiciona o link no debug_link para facilitar teste local/avaliação
-                $debug_link = $reset_link;
+                // O token só pode aparecer na página em desenvolvimento local explícito.
+                if ($localDebug) {
+                    $debug_link = $reset_link;
+                }
                 
                 $success = 'As instruções de recuperação foram processadas. Se o e-mail estiver correto, você receberá o link para criar uma nova senha.';
             } catch (PDOException $e) {
@@ -147,8 +152,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <div class="mb-4 p-4 rounded-lg text-xs bg-amber-50 text-amber-800 dark:bg-amber-950/20 dark:text-amber-300 border border-amber-200 dark:border-amber-900">
                     <p class="font-bold mb-1">🛠️ Modo de Desenvolvimento:</p>
                     <p class="mb-2">Como o sistema está rodando localmente, utilize o link direto de recuperação gerado abaixo:</p>
-                    <a href="<?= $debug_link ?>" class="text-coral-500 hover:text-coral-600 font-semibold break-all underline">
-                        <?= $debug_link ?>
+                    <a href="<?= htmlspecialchars($debug_link, ENT_QUOTES, 'UTF-8') ?>" class="text-coral-500 hover:text-coral-600 font-semibold break-all underline">
+                        <?= htmlspecialchars($debug_link, ENT_QUOTES, 'UTF-8') ?>
                     </a>
                 </div>
             <?php endif; ?>
