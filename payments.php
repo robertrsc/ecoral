@@ -7,6 +7,12 @@ $user = get_logged_user();
 $showAdminPayments = $user['role'] !== 'membro' || (has_permission('manage_financial') && ($_GET['view'] ?? '') === 'admin');
 $showMemberPayments = !$showAdminPayments;
 $adminPaymentsSuffix = $user['role'] === 'membro' ? '?view=admin' : '';
+$receiptReturnStatus = in_array($_GET['receipt_status'] ?? '', ['all', 'pending', 'approved', 'rejected'], true)
+    ? $_GET['receipt_status'] : 'all';
+$receiptReturnMemberId = filter_var($_GET['receipt_member_id'] ?? 0, FILTER_VALIDATE_INT);
+$adminReceiptReturnUrl = 'payments.php?receipt_status=' . $receiptReturnStatus
+    . ($receiptReturnMemberId > 0 ? '&receipt_member_id=' . $receiptReturnMemberId : '')
+    . ($user['role'] === 'membro' ? '&view=admin' : '');
 
 // Endpoint AJAX para buscar cobranças de outro membro do mesmo coral
 if (isset($_GET['action']) && $_GET['action'] === 'fetch_member_billings') {
@@ -429,7 +435,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
             
             set_flash_message('success', 'Comprovante aprovado com sucesso! Saldo e status de cobranças atualizados.');
-            header('Location: payments.php' . $adminPaymentsSuffix);
+            header('Location: ' . $adminReceiptReturnUrl);
             exit;
         } catch (Exception $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -507,7 +513,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 error_log('Comprovante #' . $receiptNumber . ': falha ao enviar notificação de rejeição: ' . ($diagnostic ?? 'erro desconhecido'));
                 set_flash_message('warning', 'Comprovante rejeitado e cobranças reabertas, mas não foi possível enviar o e-mail. Avise o membro diretamente e confira o SMTP.');
             }
-            header('Location: payments.php' . $adminPaymentsSuffix);
+            header('Location: ' . $adminReceiptReturnUrl);
             exit;
         } catch (Exception $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -691,8 +697,26 @@ if ($showMemberPayments) {
     if (!in_array($receiptStatusFilter, ['all', 'pending', 'approved', 'rejected'])) {
         $receiptStatusFilter = 'all';
     }
+    $receiptMemberFilter = filter_var($_GET['receipt_member_id'] ?? 0, FILTER_VALIDATE_INT);
+    $receiptMemberFilter = $receiptMemberFilter && $receiptMemberFilter > 0 ? $receiptMemberFilter : 0;
+    $receiptMemberOptions = [];
+    $receiptMemberQuery = '';
 
     try {
+        // O seletor mostra apenas coralistas do coral administrado.
+        $memberSql = "SELECT u.id, u.name, u.member_code, c.name AS choir_name
+                      FROM users u LEFT JOIN choirs c ON c.id = u.choir_id
+                      WHERE u.role = 'membro'" . (is_superadmin() ? '' : ' AND u.choir_id = ?') . "
+                      ORDER BY c.name, u.name, u.id";
+        $stmtMembers = $pdo->prepare($memberSql);
+        $stmtMembers->execute(is_superadmin() ? [] : [$user['choir_id']]);
+        $receiptMemberOptions = $stmtMembers->fetchAll();
+        $allowedMemberIds = array_map('intval', array_column($receiptMemberOptions, 'id'));
+        if ($receiptMemberFilter && !in_array($receiptMemberFilter, $allowedMemberIds, true)) {
+            $receiptMemberFilter = 0;
+        }
+        $receiptMemberQuery = $receiptMemberFilter ? '&receipt_member_id=' . $receiptMemberFilter : '';
+
         $statusCondition = "";
         if ($receiptStatusFilter === 'pending') {
             $statusCondition = " AND r.status = 'pending'";
@@ -702,60 +726,39 @@ if ($showMemberPayments) {
             $statusCondition = " AND r.status = 'rejected'";
         }
 
-        if (is_superadmin()) {
-            $sql = "SELECT r.*, u.name as member_name, u.email as member_email, c.name as choir_name,
-                           (SELECT GROUP_CONCAT(CONCAT(IF(bi.type = 'recurring', CONCAT(bi.title, ' - ', DATE_FORMAT(mb.due_date, '%m/%Y')), bi.title), ' (', u2.name, ')') SEPARATOR ', ') 
-                            FROM receipt_billing_items rbi 
-                            JOIN member_billing mb ON rbi.member_billing_id = mb.id 
-                            JOIN billing_items bi ON mb.billing_item_id = bi.id 
-                            JOIN users u2 ON mb.member_id = u2.id
-                            WHERE rbi.receipt_id = r.id) as linked_items 
-                    FROM receipts r 
-                    JOIN users u ON r.member_id = u.id 
-                    LEFT JOIN choirs c ON u.choir_id = c.id 
-                    WHERE 1=1 {$statusCondition}
-                    ORDER BY r.status DESC, r.id DESC";
-            $stmtRecs = $pdo->query($sql);
-        } else {
-            $sql = "SELECT r.*, u.name as member_name, u.email as member_email, c.name as choir_name,
-                           (SELECT GROUP_CONCAT(CONCAT(IF(bi.type = 'recurring', CONCAT(bi.title, ' - ', DATE_FORMAT(mb.due_date, '%m/%Y')), bi.title), ' (', u2.name, ')') SEPARATOR ', ') 
-                            FROM receipt_billing_items rbi 
-                            JOIN member_billing mb ON rbi.member_billing_id = mb.id 
-                            JOIN billing_items bi ON mb.billing_item_id = bi.id 
-                            JOIN users u2 ON mb.member_id = u2.id
-                            WHERE rbi.receipt_id = r.id) as linked_items 
-                    FROM receipts r 
-                    JOIN users u ON r.member_id = u.id 
-                    LEFT JOIN choirs c ON u.choir_id = c.id 
-                    WHERE u.choir_id = ? {$statusCondition}
-                    ORDER BY r.status DESC, r.id DESC";
-            $stmtRecs = $pdo->prepare($sql);
-            $stmtRecs->execute([$user['choir_id']]);
+        $scopeCondition = is_superadmin() ? '1=1' : 'u.choir_id = ?';
+        $receiptParams = is_superadmin() ? [] : [$user['choir_id']];
+        if ($receiptMemberFilter) {
+            $scopeCondition .= ' AND r.member_id = ?';
+            $receiptParams[] = $receiptMemberFilter;
         }
+        $sql = "SELECT r.*, u.name as member_name, u.email as member_email, c.name as choir_name,
+                       (SELECT GROUP_CONCAT(CONCAT(IF(bi.type = 'recurring', CONCAT(bi.title, ' - ', DATE_FORMAT(mb.due_date, '%m/%Y')), bi.title), ' (', u2.name, ')') SEPARATOR ', ')
+                        FROM receipt_billing_items rbi
+                        JOIN member_billing mb ON rbi.member_billing_id = mb.id
+                        JOIN billing_items bi ON mb.billing_item_id = bi.id
+                        JOIN users u2 ON mb.member_id = u2.id
+                        WHERE rbi.receipt_id = r.id) as linked_items
+                FROM receipts r
+                JOIN users u ON r.member_id = u.id
+                LEFT JOIN choirs c ON u.choir_id = c.id
+                WHERE {$scopeCondition} {$statusCondition}
+                ORDER BY r.status DESC, r.id DESC";
+        $stmtRecs = $pdo->prepare($sql);
+        $stmtRecs->execute($receiptParams);
         $receiptsList = $stmtRecs->fetchAll();
 
         // Contagens por status para os filtros rápidos
-        $countQuery = is_superadmin() 
-            ? "SELECT 
-                COUNT(*) as total,
-                SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as total_pending,
-                SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as total_approved,
-                SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as total_rejected
-               FROM receipts"
-            : "SELECT 
+        $countQuery = "SELECT
                 COUNT(*) as total,
                 SUM(CASE WHEN r.status = 'pending' THEN 1 ELSE 0 END) as total_pending,
                 SUM(CASE WHEN r.status = 'approved' THEN 1 ELSE 0 END) as total_approved,
                 SUM(CASE WHEN r.status = 'rejected' THEN 1 ELSE 0 END) as total_rejected
                FROM receipts r
                JOIN users u ON r.member_id = u.id
-               WHERE u.choir_id = ?";
+               WHERE {$scopeCondition}";
         $stmtCounts = $pdo->prepare($countQuery);
-        if (is_superadmin()) {
-            $stmtCounts->execute();
-        } else {
-            $stmtCounts->execute([$user['choir_id']]);
-        }
+        $stmtCounts->execute($receiptParams);
         $receiptCounts = $stmtCounts->fetch() ?: ['total' => 0, 'total_pending' => 0, 'total_approved' => 0, 'total_rejected' => 0];
     } catch (PDOException $e) {
         $error = 'Erro ao carregar comprovantes: ' . $e->getMessage();
@@ -980,7 +983,7 @@ require_once __DIR__ . '/layout_header.php';
                 <?php if ($showAdminPayments): ?>
                     <!-- Filtros Rápidos por Status (Pendentes / Confirmados / Todos) -->
                     <div class="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-900/60 rounded-xl self-start md:self-auto overflow-x-auto max-w-full">
-                        <a href="payments.php?receipt_status=all<?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
+                        <a href="payments.php?receipt_status=all<?= $receiptMemberQuery ?><?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
                            class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 <?= $receiptStatusFilter === 'all' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white' ?>">
                             <span>Todos</span>
                             <span class="px-1.5 py-0.2 rounded-full text-[10px] <?= $receiptStatusFilter === 'all' ? 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300' : 'bg-slate-200/60 dark:bg-slate-800 text-slate-500' ?>">
@@ -988,7 +991,7 @@ require_once __DIR__ . '/layout_header.php';
                             </span>
                         </a>
 
-                        <a href="payments.php?receipt_status=pending<?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
+                        <a href="payments.php?receipt_status=pending<?= $receiptMemberQuery ?><?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
                            class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 <?= $receiptStatusFilter === 'pending' ? 'bg-amber-500 text-white shadow-xs' : 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30' ?>">
                             <span>⏳ Pendentes</span>
                             <span class="px-1.5 py-0.2 rounded-full text-[10px] <?= $receiptStatusFilter === 'pending' ? 'bg-white/20 text-white' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300' ?>">
@@ -996,14 +999,14 @@ require_once __DIR__ . '/layout_header.php';
                             </span>
                         </a>
 
-                        <a href="payments.php?receipt_status=approved<?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
+                        <a href="payments.php?receipt_status=approved<?= $receiptMemberQuery ?><?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
                            class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 <?= $receiptStatusFilter === 'approved' ? 'bg-emerald-600 text-white shadow-xs' : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30' ?>">
                             <span>✅ Confirmados</span>
                             <span class="px-1.5 py-0.2 rounded-full text-[10px] <?= $receiptStatusFilter === 'approved' ? 'bg-white/20 text-white' : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' ?>">
                                 <?= intval($receiptCounts['total_approved'] ?? 0) ?>
                             </span>
                         </a>
-                        <a href="payments.php?receipt_status=rejected<?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
+                        <a href="payments.php?receipt_status=rejected<?= $receiptMemberQuery ?><?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
                            class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 <?= $receiptStatusFilter === 'rejected' ? 'bg-rose-600 text-white shadow-xs' : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30' ?>">
                             <span>❌ Rejeitados</span>
                             <span class="px-1.5 py-0.2 rounded-full text-[10px] <?= $receiptStatusFilter === 'rejected' ? 'bg-white/20 text-white' : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300' ?>">
@@ -1013,6 +1016,24 @@ require_once __DIR__ . '/layout_header.php';
                     </div>
                 <?php endif; ?>
             </div>
+
+            <?php if ($showAdminPayments): ?>
+                <form action="payments.php" method="GET" class="mb-5 flex flex-col sm:flex-row sm:items-center gap-2">
+                    <label for="receipt_member_id" class="text-xs font-semibold text-slate-600 dark:text-slate-300">Filtrar por coralista</label>
+                    <input type="hidden" name="receipt_status" value="<?= htmlspecialchars($receiptStatusFilter, ENT_QUOTES, 'UTF-8') ?>">
+                    <?php if ($user['role'] === 'membro'): ?><input type="hidden" name="view" value="admin"><?php endif; ?>
+                    <select id="receipt_member_id" name="receipt_member_id" onchange="this.form.submit()"
+                            class="w-full sm:w-80 px-3 py-2 text-xs rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-coral-500">
+                        <option value="0">Todos os coralistas</option>
+                        <?php foreach ($receiptMemberOptions as $memberOption): ?>
+                            <option value="<?= (int) $memberOption['id'] ?>" <?= $receiptMemberFilter === (int) $memberOption['id'] ? 'selected' : '' ?>>
+                                <?= htmlspecialchars((is_superadmin() ? (($memberOption['choir_name'] ?: 'Sem coral') . ' · ') : '') . $memberOption['name'] . (!empty($memberOption['member_code']) ? ' (' . $memberOption['member_code'] . ')' : ''), ENT_QUOTES, 'UTF-8') ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <noscript><button type="submit" class="text-xs font-semibold text-coral-600">Filtrar</button></noscript>
+                </form>
+            <?php endif; ?>
             
             <?php if (empty($receiptsList)): ?>
                 <div class="text-center py-12 text-slate-400">Nenhum comprovante para exibir.</div>
@@ -1075,7 +1096,7 @@ require_once __DIR__ . '/layout_header.php';
                                 
                                 <!-- Ações administrativas para comprovantes pendentes ou rejeitados. -->
                                 <?php if (in_array($rl['status'], ['pending', 'rejected'], true) && $showAdminPayments && is_admin_user()): ?>
-                                    <form action="payments.php<?= $adminPaymentsSuffix ?>" method="POST" class="inline flex gap-1 w-full sm:w-auto">
+                                    <form action="<?= htmlspecialchars($adminReceiptReturnUrl, ENT_QUOTES, 'UTF-8') ?>" method="POST" class="inline flex gap-1 w-full sm:w-auto">
                                         <input type="hidden" name="receipt_id" value="<?= $rl['id'] ?>">
                                         <?php if ($rl['status'] === 'pending'): ?>
                                             <button type="submit" name="action" value="reject_receipt" onclick="return confirm('Deseja rejeitar este comprovante? O membro será notificado por e-mail e as cobranças voltarão a ficar em aberto.')"
