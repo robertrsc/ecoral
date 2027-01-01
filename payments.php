@@ -317,15 +317,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         try {
             $pdo->beginTransaction();
             
-            // Buscar comprovante pendente e dados do membro
+            // Bloquear o comprovante durante a decisão para evitar processamento duplo.
             $stmt = $pdo->prepare("SELECT r.*, u.choir_id, u.balance as member_balance FROM receipts r 
                                     JOIN users u ON r.member_id = u.id 
-                                    WHERE r.id = ? AND r.status = 'pending'");
+                                    WHERE r.id = ? AND r.status IN ('pending', 'rejected') FOR UPDATE");
             $stmt->execute([$receipt_id]);
             $receipt = $stmt->fetch();
             
             if (!$receipt) {
-                throw new Exception('Comprovante inválido ou já processado.');
+                throw new Exception('Comprovante não encontrado ou já aprovado.');
             }
             
             // Validar se pertence ao mesmo coral se não for superadmin
@@ -334,21 +334,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
             
             // Buscar itens de cobrança associados
-            $stmtItems = $pdo->prepare("SELECT rbi.*, mb.billing_item_id, bi.amount, bi.title 
+            $stmtItems = $pdo->prepare("SELECT rbi.*, mb.billing_item_id, mb.status AS billing_status,
+                                               mb.paid_amount, bi.amount, bi.title, u.choir_id AS billing_choir_id
                                         FROM receipt_billing_items rbi 
                                         JOIN member_billing mb ON rbi.member_billing_id = mb.id 
                                         JOIN billing_items bi ON mb.billing_item_id = bi.id 
-                                        WHERE rbi.receipt_id = ?");
+                                        JOIN users u ON mb.member_id = u.id
+                                        WHERE rbi.receipt_id = ? FOR UPDATE");
             $stmtItems->execute([$receipt_id]);
             $linked_items = $stmtItems->fetchAll();
             
             $total_debts = 0.00;
-            
-            // Baixar os itens vinculados
-            $stmtUpdateBilling = $pdo->prepare("UPDATE member_billing SET status = 'paid', paid_amount = ?, paid_at = NOW() WHERE id = ?");
+            $billingsToPay = [];
             foreach ($linked_items as $li) {
+                $expectedStatus = $receipt['status'] === 'rejected' ? 'open' : 'pending_approval';
+                if ((int) $li['billing_choir_id'] !== (int) $receipt['choir_id'] || $li['billing_status'] !== $expectedStatus) {
+                    throw new Exception('Uma cobrança vinculada já foi alterada. Revise os pagamentos antes de aprovar este comprovante.');
+                }
+                $remaining = round((float) $li['amount'] - (float) $li['paid_amount'], 2);
+                if ($remaining <= 0) {
+                    throw new Exception('Uma cobrança vinculada já está quitada. Revise os pagamentos antes de aprovar este comprovante.');
+                }
+                $total_debts += $remaining;
+                $billingsToPay[] = $li;
+            }
+            if ($total_debts > (float) $receipt['amount'] + 0.001) {
+                throw new Exception('O valor do comprovante não cobre as cobranças vinculadas. Revise os pagamentos antes de aprovar.');
+            }
+
+            // Baixar apenas as cobranças que continuam disponíveis.
+            $stmtUpdateBilling = $pdo->prepare("UPDATE member_billing SET status = 'paid', paid_amount = ?, paid_at = NOW() WHERE id = ?");
+            foreach ($billingsToPay as $li) {
                 $stmtUpdateBilling->execute([$li['amount'], $li['member_billing_id']]);
-                $total_debts += floatval($li['amount']);
             }
             
             // Calcular saldo restante
@@ -415,7 +432,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             header('Location: payments.php' . $adminPaymentsSuffix);
             exit;
         } catch (Exception $e) {
-            $pdo->rollBack();
+            if ($pdo->inTransaction()) $pdo->rollBack();
             $error = $e->getMessage();
         }
     }
@@ -431,9 +448,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         try {
             $pdo->beginTransaction();
             
-            $stmt = $pdo->prepare("SELECT r.*, u.choir_id FROM receipts r 
+            $stmt = $pdo->prepare("SELECT r.*, u.choir_id, u.name AS member_name, u.email AS member_email FROM receipts r
                                     JOIN users u ON r.member_id = u.id 
-                                    WHERE r.id = ? AND r.status = 'pending'");
+                                    WHERE r.id = ? AND r.status = 'pending' FOR UPDATE");
             $stmt->execute([$receipt_id]);
             $receipt = $stmt->fetch();
             
@@ -446,14 +463,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 throw new Exception('Acesso negado.');
             }
             
-            // Buscar itens de cobrança associados e reverter para 'open'
-            $stmtItems = $pdo->prepare("SELECT member_billing_id FROM receipt_billing_items WHERE receipt_id = ?");
+            // Reabrir apenas as cobranças que ainda aguardam este comprovante.
+            $stmtItems = $pdo->prepare("SELECT mb.id, mb.status, u.choir_id
+                                        FROM receipt_billing_items rbi
+                                        JOIN member_billing mb ON mb.id = rbi.member_billing_id
+                                        JOIN users u ON u.id = mb.member_id
+                                        WHERE rbi.receipt_id = ? FOR UPDATE");
             $stmtItems->execute([$receipt_id]);
             $linked_items = $stmtItems->fetchAll();
             
-            $stmtRevert = $pdo->prepare("UPDATE member_billing SET status = 'open' WHERE id = ?");
+            $stmtRevert = $pdo->prepare("UPDATE member_billing SET status = 'open' WHERE id = ? AND status = 'pending_approval'");
             foreach ($linked_items as $li) {
-                $stmtRevert->execute([$li['member_billing_id']]);
+                if ((int) $li['choir_id'] !== (int) $receipt['choir_id'] || $li['status'] !== 'pending_approval') {
+                    throw new Exception('Uma cobrança vinculada já foi alterada. Revise os pagamentos antes de rejeitar este comprovante.');
+                }
+                $stmtRevert->execute([$li['id']]);
             }
             
             // Rejeitar comprovante
@@ -461,11 +485,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $stmtReject->execute([$receipt_id]);
             
             $pdo->commit();
-            set_flash_message('success', 'Comprovante rejeitado. As cobranças associadas voltaram a constar em aberto.');
+
+            $receiptNumber = sprintf('%06d', $receipt_id);
+            $subjectRejection = 'Comprovante de pagamento rejeitado #' . $receiptNumber;
+            $bodyRejection = '<div style="font-family: sans-serif; color: #334155; line-height: 1.6; max-width: 600px; margin: 0 auto;">'
+                . '<h2 style="color: #e11d48;">Comprovante de pagamento rejeitado</h2>'
+                . '<p>Olá, ' . htmlspecialchars($receipt['member_name'], ENT_QUOTES, 'UTF-8') . '.</p>'
+                . '<p>O comprovante de pagamento nº <strong>' . $receiptNumber . '</strong>, no valor de <strong>' . format_currency($receipt['amount']) . '</strong>, foi rejeitado pela administração do coral.</p>'
+                . '<p>Se havia cobranças vinculadas, elas voltaram a constar em aberto. <strong>Entre em contato com a administração do coral</strong> para esclarecer a rejeição e combinar os próximos passos.</p>'
+                . '<p>Equipe eCoral</p></div>';
+            $diagnostic = null;
+            try {
+                $emailSent = send_email($receipt['member_email'], $receipt['member_name'], $subjectRejection, $bodyRejection, $diagnostic, true);
+            } catch (Throwable $mailError) {
+                $emailSent = false;
+                $diagnostic = $mailError->getMessage();
+            }
+            if ($emailSent) {
+                set_flash_message('success', 'Comprovante rejeitado. As cobranças voltaram a constar em aberto e o membro foi notificado por e-mail.');
+            } else {
+                error_log('Comprovante #' . $receiptNumber . ': falha ao enviar notificação de rejeição: ' . ($diagnostic ?? 'erro desconhecido'));
+                set_flash_message('warning', 'Comprovante rejeitado e cobranças reabertas, mas não foi possível enviar o e-mail. Avise o membro diretamente e confira o SMTP.');
+            }
             header('Location: payments.php' . $adminPaymentsSuffix);
             exit;
         } catch (Exception $e) {
-            $pdo->rollBack();
+            if ($pdo->inTransaction()) $pdo->rollBack();
             $error = $e->getMessage();
         }
     }
@@ -958,6 +1003,13 @@ require_once __DIR__ . '/layout_header.php';
                                 <?= intval($receiptCounts['total_approved'] ?? 0) ?>
                             </span>
                         </a>
+                        <a href="payments.php?receipt_status=rejected<?= $user['role'] === 'membro' ? '&view=admin' : '' ?>"
+                           class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 <?= $receiptStatusFilter === 'rejected' ? 'bg-rose-600 text-white shadow-xs' : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30' ?>">
+                            <span>❌ Rejeitados</span>
+                            <span class="px-1.5 py-0.2 rounded-full text-[10px] <?= $receiptStatusFilter === 'rejected' ? 'bg-white/20 text-white' : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300' ?>">
+                                <?= intval($receiptCounts['total_rejected'] ?? 0) ?>
+                            </span>
+                        </a>
                     </div>
                 <?php endif; ?>
             </div>
@@ -1021,17 +1073,19 @@ require_once __DIR__ . '/layout_header.php';
                                     </a>
                                 <?php endif; ?>
                                 
-                                <!-- Ações Administrativas (Apenas se pendente e se for usuário admin) -->
-                                <?php if ($rl['status'] === 'pending' && $showAdminPayments && is_admin_user()): ?>
+                                <!-- Ações administrativas para comprovantes pendentes ou rejeitados. -->
+                                <?php if (in_array($rl['status'], ['pending', 'rejected'], true) && $showAdminPayments && is_admin_user()): ?>
                                     <form action="payments.php<?= $adminPaymentsSuffix ?>" method="POST" class="inline flex gap-1 w-full sm:w-auto">
                                         <input type="hidden" name="receipt_id" value="<?= $rl['id'] ?>">
-                                        <button type="submit" name="action" value="reject_receipt" onclick="return confirm('Deseja rejeitar este comprovante?')"
-                                                class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-red-500 hover:bg-red-600 text-white text-xs font-semibold transition-colors">
-                                            Rejeitar
-                                        </button>
-                                        <button type="submit" name="action" value="approve_receipt" onclick="return confirm('Deseja aprovar este comprovante? As cobranças associadas serão baixadas e o troco ou resíduo inserido no saldo.')"
+                                        <?php if ($rl['status'] === 'pending'): ?>
+                                            <button type="submit" name="action" value="reject_receipt" onclick="return confirm('Deseja rejeitar este comprovante? O membro será notificado por e-mail e as cobranças voltarão a ficar em aberto.')"
+                                                    class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-red-500 hover:bg-red-600 text-white text-xs font-semibold transition-colors">
+                                                Rejeitar
+                                            </button>
+                                        <?php endif; ?>
+                                        <button type="submit" name="action" value="approve_receipt" onclick="return confirm('Deseja aprovar este comprovante? As cobranças ainda disponíveis serão baixadas e o valor restante será inserido no saldo do membro.')"
                                                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-green-500 hover:bg-green-600 text-white text-xs font-semibold transition-colors">
-                                            Aprovar
+                                            <?= $rl['status'] === 'rejected' ? 'Aprovar rejeitado' : 'Aprovar' ?>
                                         </button>
                                     </form>
                                 <?php endif; ?>
