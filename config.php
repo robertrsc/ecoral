@@ -37,6 +37,7 @@ try {
 } catch (PDOException $e) {
     die("Falha na conexão com o banco de dados: " . $e->getMessage());
 }
+require_once __DIR__ . '/lib/file_ownership.php';
 
 // --- Funções Utilitárias de Sessão e Auth ---
 
@@ -577,7 +578,8 @@ function sync_eventual_billings(PDO $pdo, $choir_id = null, $member_id = null) {
 }
 
 /**
- * Reseta o cadastro de um coral (exclui todos os cantores, equipe, comprovantes, faturamento e arquivos).
+ * Reseta o cadastro de um coral (exclui cantores, equipe, comprovantes e faturamento).
+ * Os arquivos permanecem vinculados ao coral e recebem um novo proprietário.
  * Mantém somente o usuário administrador fornecido (ou todos se null).
  */
 function reset_choir_registry(PDO $pdo, $choir_id, $admin_id_to_keep = null) {
@@ -590,7 +592,7 @@ function reset_choir_registry(PDO $pdo, $choir_id, $admin_id_to_keep = null) {
         $pdo->beginTransaction();
         
         // 1. Buscar todos os usuários do coral para identificar quem será excluído
-        $stmtUsers = $pdo->prepare("SELECT id, role FROM users WHERE choir_id = ?");
+        $stmtUsers = $pdo->prepare("SELECT id, role FROM users WHERE choir_id = ? FOR UPDATE");
         $stmtUsers->execute([$choir_id]);
         $users = $stmtUsers->fetchAll();
         
@@ -645,12 +647,15 @@ function reset_choir_registry(PDO $pdo, $choir_id, $admin_id_to_keep = null) {
             $stmtDeleteRecs = $pdo->prepare("DELETE FROM receipts WHERE member_id IN ($in_clause)");
             $stmtDeleteRecs->execute($user_ids_to_delete);
             
-            // 5. Excluir os usuários
+            // 5. Transferir os arquivos antes de excluir seus proprietários.
+            transfer_shared_files_before_user_delete($pdo, $user_ids_to_delete);
+
+            // 6. Excluir os usuários
             $stmtDeleteUsers = $pdo->prepare("DELETE FROM users WHERE id IN ($in_clause)");
             $stmtDeleteUsers->execute($user_ids_to_delete);
         }
         
-        // 6. Resetar o saldo para os administradores remanescentes
+        // 7. Resetar o saldo para os administradores remanescentes
         $stmtResetBal = $pdo->prepare("UPDATE users SET balance = 0.00 WHERE choir_id = ? AND role = 'administrador'");
         $stmtResetBal->execute([$choir_id]);
         

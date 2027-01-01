@@ -221,10 +221,19 @@ if ($action === 'delete' && $edit_id > 0) {
                 }
             }
             
+            $pdo->beginTransaction();
+            $stmtUser = $pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE');
+            $stmtUser->execute([$edit_id]);
+            if (!$stmtUser->fetchColumn()) {
+                throw new RuntimeException('Usuário não encontrado.');
+            }
+            transfer_shared_files_before_user_delete($pdo, [$edit_id]);
             $stmt = $pdo->prepare("DELETE FROM users WHERE id = ?");
             $stmt->execute([$edit_id]);
+            $pdo->commit();
             set_flash_message('success', 'Usuário removido com sucesso.');
-        } catch (PDOException $e) {
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
             set_flash_message('error', 'Erro ao excluir usuário: ' . $e->getMessage());
         }
     }

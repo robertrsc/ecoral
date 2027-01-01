@@ -1,6 +1,7 @@
 <?php
 // db_schema.php
 // Este arquivo contém a estrutura das tabelas e a semente inicial para o superadmin
+require_once __DIR__ . '/lib/file_ownership.php';
 
 function get_db_schema() {
     return [
@@ -229,10 +230,11 @@ function get_db_schema() {
                 `target_voice_type` VARCHAR(100) NULL,
                 `target_member_id` INT NULL,
                 `uploaded_by` INT NOT NULL,
+                `owner_inherited` TINYINT(1) NOT NULL DEFAULT 0,
                 `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 CONSTRAINT `fk_sf_choir` FOREIGN KEY (`choir_id`) REFERENCES `choirs` (`id`) ON DELETE CASCADE,
-                CONSTRAINT `fk_sf_member` FOREIGN KEY (`target_member_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
-                CONSTRAINT `fk_sf_uploader` FOREIGN KEY (`uploaded_by`) REFERENCES `users` (`id`) ON DELETE CASCADE
+                CONSTRAINT `fk_sf_member` FOREIGN KEY (`target_member_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+                CONSTRAINT `fk_sf_uploader` FOREIGN KEY (`uploaded_by`) REFERENCES `users` (`id`) ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         "
     ];
@@ -426,6 +428,37 @@ function sync_database(PDO $pdo) {
         }
     } catch (PDOException $e) {
         $results['shared_files_external_url'] = ['success' => false, 'message' => 'Erro ao adicionar links de vídeo: ' . $e->getMessage()];
+    }
+
+    // Toda exclusão de usuário transfere seus arquivos; a chave impede proprietários vazios.
+    try {
+        if ($pdo->query("SHOW COLUMNS FROM `shared_files` LIKE 'owner_inherited'")->rowCount() === 0) {
+            $pdo->exec('ALTER TABLE `shared_files` ADD COLUMN `owner_inherited` TINYINT(1) NOT NULL DEFAULT 0 AFTER `uploaded_by`');
+        }
+        assign_unowned_shared_files($pdo);
+        $fkRules = $pdo->query("SELECT CONSTRAINT_NAME, DELETE_RULE
+                                FROM information_schema.REFERENTIAL_CONSTRAINTS
+                                WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'shared_files'
+                                  AND CONSTRAINT_NAME IN ('fk_sf_uploader', 'fk_sf_member')")
+            ->fetchAll(PDO::FETCH_KEY_PAIR);
+
+        $uploadedBy = $pdo->query("SHOW COLUMNS FROM `shared_files` LIKE 'uploaded_by'")->fetch(PDO::FETCH_ASSOC);
+        if (($fkRules['fk_sf_uploader'] ?? null) !== 'RESTRICT' || ($uploadedBy['Null'] ?? '') !== 'NO') {
+            if (isset($fkRules['fk_sf_uploader'])) {
+                $pdo->exec('ALTER TABLE `shared_files` DROP FOREIGN KEY `fk_sf_uploader`');
+            }
+            $pdo->exec('ALTER TABLE `shared_files` MODIFY `uploaded_by` INT NOT NULL');
+            $pdo->exec('ALTER TABLE `shared_files` ADD CONSTRAINT `fk_sf_uploader` FOREIGN KEY (`uploaded_by`) REFERENCES `users` (`id`) ON DELETE RESTRICT');
+        }
+        if (($fkRules['fk_sf_member'] ?? null) !== 'SET NULL') {
+            if (isset($fkRules['fk_sf_member'])) {
+                $pdo->exec('ALTER TABLE `shared_files` DROP FOREIGN KEY `fk_sf_member`');
+            }
+            $pdo->exec('ALTER TABLE `shared_files` ADD CONSTRAINT `fk_sf_member` FOREIGN KEY (`target_member_id`) REFERENCES `users` (`id`) ON DELETE SET NULL');
+        }
+        $results['shared_files_preserve_on_member_delete'] = ['success' => true, 'message' => 'Arquivos sem proprietário foram atribuídos e a exclusão de proprietários sem transferência foi bloqueada.'];
+    } catch (Throwable $e) {
+        $results['shared_files_preserve_on_member_delete'] = ['success' => false, 'message' => 'Erro ao preservar arquivos na exclusão de membros: ' . $e->getMessage()];
     }
 
     $pdo->exec("SET FOREIGN_KEY_CHECKS = 1;");

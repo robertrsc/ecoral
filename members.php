@@ -66,6 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'bulk_delete') {
                 $pdo->rollBack();
                 set_flash_message('error', 'A seleção contém membros de outro coral ou cadastros inexistentes. Nenhum membro foi excluído.');
             } else {
+                transfer_shared_files_before_user_delete($pdo, $ids);
                 $stmt = $pdo->prepare("DELETE FROM users WHERE choir_id = ? AND role = 'membro' AND id IN ($placeholders)");
                 $stmt->execute(array_merge([$choirId], $ids));
                 $deleted = $stmt->rowCount();
@@ -927,10 +928,19 @@ if ($action === 'delete' && $edit_id > 0) {
             }
         }
         
+        $pdo->beginTransaction();
+        $stmtMember = $pdo->prepare("SELECT id FROM users WHERE id = ? AND role = 'membro' FOR UPDATE");
+        $stmtMember->execute([$edit_id]);
+        if (!$stmtMember->fetchColumn()) {
+            throw new RuntimeException('Membro não encontrado.');
+        }
+        transfer_shared_files_before_user_delete($pdo, [$edit_id]);
         $stmt = $pdo->prepare("DELETE FROM users WHERE id = ? AND role = 'membro'");
         $stmt->execute([$edit_id]);
+        $pdo->commit();
         set_flash_message('success', 'Membro removido com sucesso.');
-    } catch (PDOException $e) {
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
         set_flash_message('error', 'Erro ao excluir membro: ' . $e->getMessage());
     }
     header("Location: members.php");

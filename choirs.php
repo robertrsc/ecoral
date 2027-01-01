@@ -221,7 +221,7 @@ if ($action === 'delete' && $edit_id > 0) {
 if ($action === 'reset' && $edit_id > 0) {
     try {
         reset_choir_registry($pdo, $edit_id);
-        set_flash_message('success', "Cadastro do coral reiniciado com sucesso! Todos os faturamentos, arquivos, comprovantes, cantores e colaboradores foram removidos, restando apenas os administradores.");
+        set_flash_message('success', "Cadastro do coral reiniciado com sucesso! Faturamentos, comprovantes, cantores e colaboradores foram removidos. Os arquivos permanecem vinculados ao coral.");
     } catch (Exception $e) {
         set_flash_message('error', "Erro ao reiniciar cadastro do coral: " . $e->getMessage());
     }

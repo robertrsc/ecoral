@@ -6,6 +6,9 @@ require_login();
 $user = get_logged_user();
 $error = null;
 $success = null;
+if (empty($_SESSION['file_owner_csrf'])) {
+    $_SESSION['file_owner_csrf'] = bin2hex(random_bytes(16));
+}
 
 // Identificar o coral_id do contexto
 if (is_superadmin()) {
@@ -78,6 +81,42 @@ function get_file_type_meta($ext) {
 // ----------------------------------------------
 
 $action = $_GET['action'] ?? 'list';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'reassign_owner') {
+    if (!is_superadmin() || !hash_equals($_SESSION['file_owner_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        set_flash_message('error', 'Acesso negado ou sessão expirada.');
+    } else {
+        $fileId = filter_var($_POST['file_id'] ?? null, FILTER_VALIDATE_INT);
+        $newOwnerId = filter_var($_POST['new_owner_id'] ?? null, FILTER_VALIDATE_INT);
+        try {
+            if (!$fileId || !$newOwnerId || $fileId < 1 || $newOwnerId < 1) {
+                throw new RuntimeException('Selecione um arquivo e um novo proprietário válidos.');
+            }
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('SELECT choir_id, uploaded_by, owner_inherited FROM shared_files WHERE id = ? FOR UPDATE');
+            $stmt->execute([$fileId]);
+            $fileToTransfer = $stmt->fetch();
+            if (!$fileToTransfer || (int)$fileToTransfer['uploaded_by'] !== (int)$user['id'] || !(int)$fileToTransfer['owner_inherited']) {
+                throw new RuntimeException('Este arquivo não está entre os arquivos herdados pela sua conta.');
+            }
+            $stmt = $pdo->prepare("SELECT id FROM users WHERE id = ? AND choir_id = ? AND status = 'active' AND role <> 'superadmin'");
+            $stmt->execute([$newOwnerId, $fileToTransfer['choir_id']]);
+            if (!$stmt->fetchColumn()) {
+                throw new RuntimeException('O novo proprietário precisa ser um usuário ativo deste coral.');
+            }
+            $stmt = $pdo->prepare('UPDATE shared_files SET uploaded_by = ?, owner_inherited = 0 WHERE id = ?');
+            $stmt->execute([$newOwnerId, $fileId]);
+            $pdo->commit();
+            set_flash_message('success', 'Proprietário do arquivo atualizado.');
+            $choir_id = (int)$fileToTransfer['choir_id'];
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            set_flash_message('error', $e->getMessage());
+        }
+    }
+    header('Location: files.php' . ($choir_id > 0 ? '?choir_id=' . $choir_id : ''));
+    exit;
+}
 
 // 1. Ação: DOWNLOAD SEGURO
 if ($action === 'download') {
@@ -363,20 +402,28 @@ if (is_superadmin()) {
 }
 
 $members = [];
+$ownerOptions = [];
 if ($choir_id > 0) {
     // Membros para o seletor admin
     $stmt = $pdo->prepare("SELECT id, name, voice_type FROM users WHERE choir_id = ? AND role = 'membro' AND status = 'active' ORDER BY name ASC");
     $stmt->execute([$choir_id]);
     $members = $stmt->fetchAll();
+    if (is_superadmin()) {
+        $stmtOwners = $pdo->prepare("SELECT id, name FROM users
+                                     WHERE choir_id = ? AND status = 'active' AND role <> 'superadmin'
+                                     ORDER BY name ASC, id ASC");
+        $stmtOwners->execute([$choir_id]);
+        $ownerOptions = $stmtOwners->fetchAll();
+    }
 }
 
 $files = [];
 if ($choir_id > 0) {
     if (!has_permission('manage_files')) {
         // Usuário regular: Filtrar arquivos destinados a ele
-        $sql = "SELECT sf.*, u.name as uploader_name 
+        $sql = "SELECT sf.*, COALESCE(u.name, 'Membro removido') as uploader_name
                 FROM shared_files sf
-                JOIN users u ON sf.uploaded_by = u.id
+                LEFT JOIN users u ON sf.uploaded_by = u.id
                 WHERE sf.choir_id = :choir_id
                   AND (
                       sf.target_type = 'all'
@@ -393,9 +440,9 @@ if ($choir_id > 0) {
         $files = $stmt->fetchAll();
     } else {
         // Quem gerencia arquivos: Visualizar todos os arquivos do coral
-        $sql = "SELECT sf.*, u.name as uploader_name, m.name as member_name
+        $sql = "SELECT sf.*, COALESCE(u.name, 'Membro removido') as uploader_name, m.name as member_name
                 FROM shared_files sf
-                JOIN users u ON sf.uploaded_by = u.id
+                LEFT JOIN users u ON sf.uploaded_by = u.id
                 LEFT JOIN users m ON sf.target_member_id = m.id
                 WHERE sf.choir_id = :choir_id
                 ORDER BY sf.id DESC";
@@ -539,7 +586,7 @@ require_once __DIR__ . '/layout_header.php';
                     $target_badge = "<span class='px-2 py-0.5 rounded-full text-[10px] bg-coral-100 text-coral-700 dark:bg-coral-950/20 dark:text-coral-400 font-semibold'>Naipe: " . htmlspecialchars($f['target_voice_type']) . "</span>";
                     $target_text_search = "naipe " . mb_strtolower($f['target_voice_type']);
                 } elseif ($f['target_type'] === 'member') {
-                    $nameToShow = $user['role'] === 'membro' ? 'Você' : ($f['member_name'] ?? 'Membro');
+                    $nameToShow = $user['role'] === 'membro' ? 'Você' : ($f['member_name'] ?? 'Membro removido');
                     $target_badge = "<span class='px-2 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-700 dark:bg-indigo-950/20 dark:text-indigo-400 font-semibold'>Membro: " . htmlspecialchars($nameToShow) . "</span>";
                     $target_text_search = "membro " . mb_strtolower($nameToShow);
                 }
@@ -602,8 +649,12 @@ require_once __DIR__ . '/layout_header.php';
                     <!-- Rodapé com Ações Rápidas (Acessíveis pelo toque) -->
                     <div class="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/50">
                         <div class="text-[10px] text-slate-400 truncate max-w-[130px]">
-                            Por: <strong class="text-slate-600 dark:text-slate-300"><?= htmlspecialchars($f['uploader_name']) ?></strong>
+                            Proprietário: <strong class="text-slate-600 dark:text-slate-300"><?= htmlspecialchars($f['uploader_name']) ?></strong>
                         </div>
+
+                        <?php if (is_superadmin() && (int)$f['uploaded_by'] === (int)$user['id'] && !empty($f['owner_inherited'])): ?>
+                            <span class="text-[10px] font-semibold text-amber-600">Herdado</span>
+                        <?php endif; ?>
 
                         <div class="flex items-center gap-2 shrink-0">
                             <!-- Abrir / Play -->
@@ -640,6 +691,25 @@ require_once __DIR__ . '/layout_header.php';
                         </div>
                     </div>
 
+                    <?php if (is_superadmin() && (int)$f['uploaded_by'] === (int)$user['id'] && !empty($f['owner_inherited'])): ?>
+                        <?php if ($ownerOptions): ?>
+                            <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="POST" class="mt-3 flex gap-2">
+                                <input type="hidden" name="action" value="reassign_owner">
+                                <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+                                <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
+                                <select name="new_owner_id" required aria-label="Novo proprietário" class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                                    <option value="">Novo proprietário...</option>
+                                    <?php foreach ($ownerOptions as $ownerOption): ?>
+                                        <option value="<?= (int)$ownerOption['id'] ?>"><?= htmlspecialchars($ownerOption['name'], ENT_QUOTES, 'UTF-8') ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                                <button type="submit" class="rounded-lg bg-coral-500 px-2 py-1 text-xs font-semibold text-white">Atribuir</button>
+                            </form>
+                        <?php else: ?>
+                            <p class="mt-2 text-[10px] text-amber-600">Aguardando um usuário ativo neste coral para atribuir o arquivo.</p>
+                        <?php endif; ?>
+                    <?php endif; ?>
+
                 </div>
             <?php endforeach; ?>
         </div>
@@ -654,7 +724,7 @@ require_once __DIR__ . '/layout_header.php';
                             <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Tipo / Formato</th>
                             <th class="px-6 py-3 text-center text-xs font-semibold text-slate-500 uppercase tracking-wider">Tamanho</th>
                             <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Destinatários</th>
-                            <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Enviado por</th>
+                            <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Proprietário</th>
                             <th class="px-6 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wider">Ações</th>
                         </tr>
                     </thead>
@@ -671,7 +741,7 @@ require_once __DIR__ . '/layout_header.php';
                                 $target_label = "<span class='px-2.5 py-0.5 rounded-full text-[10px] bg-coral-100 text-coral-700 dark:bg-coral-950/20 dark:text-coral-400 font-semibold'>Naipe: " . htmlspecialchars($f['target_voice_type']) . "</span>";
                                 $target_text_search = "naipe " . mb_strtolower($f['target_voice_type']);
                             } elseif ($f['target_type'] === 'member') {
-                                $nameToShow = $user['role'] === 'membro' ? 'Você' : ($f['member_name'] ?? 'Membro');
+                                $nameToShow = $user['role'] === 'membro' ? 'Você' : ($f['member_name'] ?? 'Membro removido');
                                 $target_label = "<span class='px-2.5 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-700 dark:bg-indigo-950/20 dark:text-indigo-400 font-semibold'>Membro: " . htmlspecialchars($nameToShow) . "</span>";
                                 $target_text_search = "membro " . mb_strtolower($nameToShow);
                             }
@@ -729,6 +799,25 @@ require_once __DIR__ . '/layout_header.php';
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-xs text-slate-500">
                                     <strong><?= htmlspecialchars($f['uploader_name']) ?></strong>
+                                    <?php if (is_superadmin() && (int)$f['uploaded_by'] === (int)$user['id'] && !empty($f['owner_inherited'])): ?>
+                                        <span class="ml-1 text-[10px] font-semibold text-amber-600">Herdado</span>
+                                        <?php if ($ownerOptions): ?>
+                                            <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="POST" class="mt-2 flex gap-1">
+                                                <input type="hidden" name="action" value="reassign_owner">
+                                                <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+                                                <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
+                                                <select name="new_owner_id" required aria-label="Novo proprietário" class="max-w-36 rounded border border-slate-200 bg-white px-1 py-1 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                                                    <option value="">Novo proprietário...</option>
+                                                    <?php foreach ($ownerOptions as $ownerOption): ?>
+                                                        <option value="<?= (int)$ownerOption['id'] ?>"><?= htmlspecialchars($ownerOption['name'], ENT_QUOTES, 'UTF-8') ?></option>
+                                                    <?php endforeach; ?>
+                                                </select>
+                                                <button type="submit" class="rounded bg-coral-500 px-2 py-1 text-xs font-semibold text-white">Atribuir</button>
+                                            </form>
+                                        <?php else: ?>
+                                            <span class="block text-[10px] text-amber-600">Aguardando usuário ativo no coral</span>
+                                        <?php endif; ?>
+                                    <?php endif; ?>
                                     <span class="block text-[10px] text-slate-400 mt-0.5"><?= date('d/m/Y H:i', strtotime($f['created_at'])) ?></span>
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-right text-xs font-semibold space-x-1.5">
