@@ -801,6 +801,15 @@ require_once __DIR__ . '/layout_header.php';
                         <?php endif; ?>
                     </div>
 
+                    <?php if (has_permission('manage_files') || (int)$f['uploaded_by'] === (int)$user['id']): ?>
+                        <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="mt-3" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
+                            <input type="hidden" name="action" value="delete_file">
+                            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
+                            <button type="submit" class="w-full rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-left text-xs font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir este item</button>
+                        </form>
+                    <?php endif; ?>
+
                     <!-- Informações secundárias / Metadados -->
                     <div class="flex flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/50 text-xs">
                         <span class="px-2 py-0.5 rounded-md font-bold uppercase text-[10px] <?= $meta['color'] ?>">
@@ -851,14 +860,6 @@ require_once __DIR__ . '/layout_header.php';
                             <?php if (has_permission('manage_files')): ?>
                                 <button type="button" data-file="<?= file_edit_payload($f) ?>" onclick="openEditFile(JSON.parse(this.dataset.file))"
                                         class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white text-xs font-semibold" title="Editar detalhes">✏️ Editar</button>
-                            <?php endif; ?>
-                            <?php if (has_permission('manage_files') || (int)$f['uploaded_by'] === (int)$user['id']): ?>
-                                <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
-                                    <input type="hidden" name="action" value="delete_file">
-                                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
-                                    <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
-                                    <button type="submit" class="rounded-lg bg-red-50 px-2 py-1.5 text-xs font-semibold text-red-700 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir</button>
-                                </form>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -960,6 +961,14 @@ require_once __DIR__ . '/layout_header.php';
                                             </div>
                                         <?php endif; ?>
                                     </div>
+                                    <?php if (has_permission('manage_files') || (int)$f['uploaded_by'] === (int)$user['id']): ?>
+                                        <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="mt-2" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
+                                            <input type="hidden" name="action" value="delete_file">
+                                            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
+                                            <button type="submit" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir este item</button>
+                                        </form>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-xs">
                                     <span class="px-2.5 py-1 rounded-lg font-semibold uppercase <?= $meta['color'] ?>">
@@ -1022,14 +1031,6 @@ require_once __DIR__ . '/layout_header.php';
                                     <?php if (has_permission('manage_files')): ?>
                                         <button type="button" data-file="<?= file_edit_payload($f) ?>" onclick="openEditFile(JSON.parse(this.dataset.file))"
                                                 class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white" title="Editar detalhes">✏️ Editar</button>
-                                    <?php endif; ?>
-                                    <?php if (has_permission('manage_files') || (int)$f['uploaded_by'] === (int)$user['id']): ?>
-                                        <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="inline-block" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
-                                            <input type="hidden" name="action" value="delete_file">
-                                            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
-                                            <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
-                                            <button type="submit" class="rounded-lg bg-red-50 px-2.5 py-1.5 text-red-700 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir</button>
-                                        </form>
                                     <?php endif; ?>
                                 </td>
                             </tr>
@@ -1185,6 +1186,12 @@ require_once __DIR__ . '/layout_header.php';
                         <button type="submit" class="rounded-lg bg-coral-500 px-4 py-2 text-sm font-semibold text-white">Salvar alterações</button>
                     </div>
                 </form>
+                <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
+                    <input type="hidden" name="action" value="delete_file">
+                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="file_id" id="edit_delete_file_id">
+                    <button type="submit" class="w-full rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir este item do acervo</button>
+                </form>
             </div>
         </div>
     </div>
@@ -1192,6 +1199,7 @@ require_once __DIR__ . '/layout_header.php';
     <script>
     function openEditFile(file) {
         document.getElementById('edit_file_id').value = file.id;
+        document.getElementById('edit_delete_file_id').value = file.id;
         document.getElementById('edit_title').value = file.title || '';
         const isLink = file.file_type === 'video_url';
         document.getElementById('edit_url_container').classList.toggle('hidden', !isLink);
