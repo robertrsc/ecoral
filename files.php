@@ -274,6 +274,8 @@ if ($action === 'download') {
         $allowed = true;
     } elseif (has_permission('manage_files') && $file['choir_id'] == $user['choir_id']) {
         $allowed = true;
+    } elseif ($file['choir_id'] == $user['choir_id'] && (int)$file['uploaded_by'] === (int)$user['id']) {
+        $allowed = true;
     } elseif ($file['choir_id'] == $user['choir_id']) {
         // Cantor: verificar se faz parte do target
         if ($file['target_type'] === 'all') {
@@ -389,47 +391,46 @@ if ($action === 'download') {
     exit;
 }
 
-// 2. Ação: EXCLUIR ARQUIVO (Quem gerencia arquivos)
-if ($action === 'delete' && has_permission('manage_files')) {
-    $file_id = intval($_GET['id'] ?? 0);
-    
-    if ($file_id > 0) {
+// 2. Ação: EXCLUIR ARQUIVO (Gestão do coral ou proprietário)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete_file') {
+    if (!hash_equals($_SESSION['file_owner_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        set_flash_message('error', 'Sessão expirada. Atualize a página e tente novamente.');
+    } else {
         try {
-            // Obter arquivo e validar coral do contexto
-            $stmt = $pdo->prepare("SELECT * FROM shared_files WHERE id = ?");
-            $stmt->execute([$file_id]);
+            $fileId = filter_var($_POST['file_id'] ?? null, FILTER_VALIDATE_INT);
+            if (!$fileId || $fileId < 1 || $choir_id < 1) {
+                throw new RuntimeException('Selecione um arquivo válido deste coral.');
+            }
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('SELECT * FROM shared_files WHERE id = ? AND choir_id = ? FOR UPDATE');
+            $stmt->execute([$fileId, $choir_id]);
             $file = $stmt->fetch();
-            
-            if ($file) {
-                if ($file['choir_id'] != $choir_id && !is_superadmin()) {
-                    set_flash_message('error', 'Acesso negado.');
+            if (!$file) {
+                throw new RuntimeException('Arquivo não encontrado neste coral.');
+            }
+            if (!has_permission('manage_files') && (int)$file['uploaded_by'] !== (int)$user['id']) {
+                throw new RuntimeException('Você não tem permissão para excluir este arquivo.');
+            }
+            $stmt = $pdo->prepare('DELETE FROM shared_files WHERE id = ? AND choir_id = ?');
+            $stmt->execute([$fileId, $choir_id]);
+            $pdo->commit();
+
+            if ($file['file_type'] !== 'video_url') {
+                $filePath = $storageRoot . '/' . (int)$file['choir_id'] . '/' . basename($file['filename']);
+                if (is_file($filePath) && !unlink($filePath)) {
+                    set_flash_message('warning', 'Item removido do acervo, mas não foi possível apagar o arquivo do disco.');
                 } else {
-                    $pdo->beginTransaction();
-                    
-                    // Remover do banco
-                    $stmtDel = $pdo->prepare("DELETE FROM shared_files WHERE id = ?");
-                    $stmtDel->execute([$file_id]);
-                    
-                    // Remover do disco físico
-                    $filePath = __DIR__ . '/storage/' . $file['choir_id'] . '/' . $file['filename'];
-                    if ($file['file_type'] !== 'video_url' && is_file($filePath)) {
-                        unlink($filePath);
-                    }
-                    
-                    $pdo->commit();
-                    set_flash_message('success', 'Arquivo compartilhado removido com sucesso!');
+                    set_flash_message('success', 'Item removido do acervo.');
                 }
             } else {
-                set_flash_message('error', 'Arquivo não encontrado.');
+                set_flash_message('success', 'Link removido do acervo.');
             }
-        } catch (Exception $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            set_flash_message('error', 'Erro ao remover arquivo: ' . $e->getMessage());
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            set_flash_message('error', $e->getMessage());
         }
     }
-    header("Location: files.php" . (is_superadmin() ? '?choir_id='.$choir_id : ''));
+    header('Location: files.php' . ($choir_id > 0 ? '?choir_id=' . $choir_id : ''));
     exit;
 }
 
@@ -558,21 +559,24 @@ if ($choir_id > 0) {
     }
     if (!has_permission('manage_files')) {
         // Usuário regular: Filtrar arquivos destinados a ele
-        $sql = "SELECT sf.*, COALESCE(u.name, 'Membro removido') as uploader_name
+        $sql = "SELECT sf.*, COALESCE(u.name, 'Membro removido') as uploader_name, m.name as member_name
                 FROM shared_files sf
                 LEFT JOIN users u ON sf.uploaded_by = u.id
+                LEFT JOIN users m ON sf.target_member_id = m.id
                 WHERE sf.choir_id = :choir_id
                   AND (
                       sf.target_type = 'all'
                       OR (sf.target_type = 'voice_type' AND sf.target_voice_type = :voice_type)
                       OR (sf.target_type = 'member' AND sf.target_member_id = :user_id)
+                      OR sf.uploaded_by = :owner_id
                   )
                 ORDER BY sf.id DESC";
         $stmt = $pdo->prepare($sql);
         $stmt->execute([
             ':choir_id' => $choir_id,
             ':voice_type' => $user['voice_type'],
-            ':user_id' => $user['id']
+            ':user_id' => $user['id'],
+            ':owner_id' => $user['id']
         ]);
         $files = $stmt->fetchAll();
     } else {
@@ -747,7 +751,7 @@ require_once __DIR__ . '/layout_header.php';
                     $target_badge = "<span class='px-2 py-0.5 rounded-full text-[10px] bg-coral-100 text-coral-700 dark:bg-coral-950/20 dark:text-coral-400 font-semibold'>Naipe: " . htmlspecialchars($f['target_voice_type']) . "</span>";
                     $target_text_search = "naipe " . mb_strtolower($f['target_voice_type']);
                 } elseif ($f['target_type'] === 'member') {
-                    $nameToShow = $user['role'] === 'membro' ? 'Você' : ($f['member_name'] ?? 'Membro removido');
+                    $nameToShow = (int)$f['target_member_id'] === (int)$user['id'] ? 'Você' : ($f['member_name'] ?? 'Membro removido');
                     $target_badge = "<span class='px-2 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-700 dark:bg-indigo-950/20 dark:text-indigo-400 font-semibold'>Membro: " . htmlspecialchars($nameToShow) . "</span>";
                     $target_text_search = "membro " . mb_strtolower($nameToShow);
                 } elseif ($f['target_type'] === 'admin_only') {
@@ -820,7 +824,7 @@ require_once __DIR__ . '/layout_header.php';
                             <span class="text-[10px] font-semibold text-amber-600">Herdado</span>
                         <?php endif; ?>
 
-                        <div class="flex items-center gap-2 shrink-0">
+                        <div class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
                             <!-- Abrir / Play -->
                             <?php if ($meta['is_media']): ?>
                                 <button type="button"
@@ -847,12 +851,14 @@ require_once __DIR__ . '/layout_header.php';
                             <?php if (has_permission('manage_files')): ?>
                                 <button type="button" data-file="<?= file_edit_payload($f) ?>" onclick="openEditFile(JSON.parse(this.dataset.file))"
                                         class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white text-xs font-semibold" title="Editar detalhes">✏️ Editar</button>
-                                <a href="files.php?action=delete&id=<?= $f['id'] ?><?= is_superadmin() ? '&choir_id='.$choir_id : '' ?>"
-                                   onclick="return confirm('Deseja realmente excluir este arquivo?')"
-                                   class="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20 transition-colors"
-                                   title="Excluir arquivo">
-                                    🗑️
-                                </a>
+                            <?php endif; ?>
+                            <?php if (has_permission('manage_files') || (int)$f['uploaded_by'] === (int)$user['id']): ?>
+                                <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
+                                    <input type="hidden" name="action" value="delete_file">
+                                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+                                    <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
+                                    <button type="submit" class="rounded-lg bg-red-50 px-2 py-1.5 text-xs font-semibold text-red-700 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir</button>
+                                </form>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -907,7 +913,7 @@ require_once __DIR__ . '/layout_header.php';
                                 $target_label = "<span class='px-2.5 py-0.5 rounded-full text-[10px] bg-coral-100 text-coral-700 dark:bg-coral-950/20 dark:text-coral-400 font-semibold'>Naipe: " . htmlspecialchars($f['target_voice_type']) . "</span>";
                                 $target_text_search = "naipe " . mb_strtolower($f['target_voice_type']);
                             } elseif ($f['target_type'] === 'member') {
-                                $nameToShow = $user['role'] === 'membro' ? 'Você' : ($f['member_name'] ?? 'Membro removido');
+                                $nameToShow = (int)$f['target_member_id'] === (int)$user['id'] ? 'Você' : ($f['member_name'] ?? 'Membro removido');
                                 $target_label = "<span class='px-2.5 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-700 dark:bg-indigo-950/20 dark:text-indigo-400 font-semibold'>Membro: " . htmlspecialchars($nameToShow) . "</span>";
                                 $target_text_search = "membro " . mb_strtolower($nameToShow);
                             } elseif ($f['target_type'] === 'admin_only') {
@@ -1016,12 +1022,14 @@ require_once __DIR__ . '/layout_header.php';
                                     <?php if (has_permission('manage_files')): ?>
                                         <button type="button" data-file="<?= file_edit_payload($f) ?>" onclick="openEditFile(JSON.parse(this.dataset.file))"
                                                 class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white" title="Editar detalhes">✏️ Editar</button>
-                                        <a href="files.php?action=delete&id=<?= $f['id'] ?><?= is_superadmin() ? '&choir_id='.$choir_id : '' ?>"
-                                           onclick="return confirm('Deseja realmente excluir este arquivo compartilhado? Ele será removido permanentemente de nossos servidores.')"
-                                           class="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/20 dark:text-red-400 transition-colors"
-                                           title="Excluir">
-                                            🗑️
-                                        </a>
+                                    <?php endif; ?>
+                                    <?php if (has_permission('manage_files') || (int)$f['uploaded_by'] === (int)$user['id']): ?>
+                                        <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="inline-block" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
+                                            <input type="hidden" name="action" value="delete_file">
+                                            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
+                                            <button type="submit" class="rounded-lg bg-red-50 px-2.5 py-1.5 text-red-700 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir</button>
+                                        </form>
                                     <?php endif; ?>
                                 </td>
                             </tr>
