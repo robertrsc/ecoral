@@ -53,6 +53,7 @@ function file_edit_payload($file) {
     return htmlspecialchars(json_encode([
         'id' => (int)$file['id'],
         'title' => $file['title'],
+        'original_name' => $file['original_name'],
         'file_type' => $file['file_type'],
         'target_type' => $file['target_type'],
         'target_voice_type' => $file['target_voice_type'],
@@ -408,7 +409,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
             if (!$file) {
                 throw new RuntimeException('Arquivo não encontrado neste coral.');
             }
-            if (!has_permission('manage_files') && (int)$file['uploaded_by'] !== (int)$user['id']) {
+            if (!has_permission('manage_files')) {
                 throw new RuntimeException('Você não tem permissão para excluir este arquivo.');
             }
             $stmt = $pdo->prepare('DELETE FROM shared_files WHERE id = ? AND choir_id = ?');
@@ -801,15 +802,6 @@ require_once __DIR__ . '/layout_header.php';
                         <?php endif; ?>
                     </div>
 
-                    <?php if (has_permission('manage_files') || (int)$f['uploaded_by'] === (int)$user['id']): ?>
-                        <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="mt-3" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
-                            <input type="hidden" name="action" value="delete_file">
-                            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
-                            <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
-                            <button type="submit" class="w-full rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-left text-xs font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir este item</button>
-                        </form>
-                    <?php endif; ?>
-
                     <!-- Informações secundárias / Metadados -->
                     <div class="flex flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/50 text-xs">
                         <span class="px-2 py-0.5 rounded-md font-bold uppercase text-[10px] <?= $meta['color'] ?>">
@@ -834,13 +826,16 @@ require_once __DIR__ . '/layout_header.php';
                         <?php endif; ?>
 
                         <div class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+                            <?php if (has_permission('manage_files')): ?>
+                                <button type="button" class="file-actions-trigger inline-flex items-center gap-1 rounded-lg bg-coral-500 px-3 py-2 text-xs font-bold text-white shadow-sm" data-file="<?= file_edit_payload($f) ?>" onclick="openFileActions(this)" aria-haspopup="menu" aria-controls="file-actions-menu" aria-expanded="false">Ações <span aria-hidden="true">▾</span></button>
+                            <?php else: ?>
                             <!-- Abrir / Play -->
                             <?php if ($meta['is_media']): ?>
                                 <button type="button"
                                         onclick="openMediaPlayer(<?= $f['id'] ?>, <?= htmlspecialchars(json_encode($f['title']), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode($f['original_name']), ENT_QUOTES) ?>, '<?= $meta['media_type'] ?>', '<?= htmlspecialchars($meta['label'], ENT_QUOTES) ?>')"
                                         class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-coral-500 hover:bg-coral-600 text-white font-semibold text-xs shadow-sm transition-all active:scale-95 cursor-pointer"
                                         title="Reproduzir">
-                                    <span>▶️</span> Play
+                                    <span>▶️</span> Abrir
                                 </button>
                             <?php else: ?>
                                 <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank" rel="noopener noreferrer"
@@ -857,9 +852,6 @@ require_once __DIR__ . '/layout_header.php';
                             </a>
                             <?php endif; ?>
 
-                            <?php if (has_permission('manage_files')): ?>
-                                <button type="button" data-file="<?= file_edit_payload($f) ?>" onclick="openEditFile(JSON.parse(this.dataset.file))"
-                                        class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white text-xs font-semibold" title="Editar detalhes">✏️ Editar</button>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -961,14 +953,6 @@ require_once __DIR__ . '/layout_header.php';
                                             </div>
                                         <?php endif; ?>
                                     </div>
-                                    <?php if (has_permission('manage_files') || (int)$f['uploaded_by'] === (int)$user['id']): ?>
-                                        <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="mt-2" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
-                                            <input type="hidden" name="action" value="delete_file">
-                                            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
-                                            <input type="hidden" name="file_id" value="<?= (int)$f['id'] ?>">
-                                            <button type="submit" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir este item</button>
-                                        </form>
-                                    <?php endif; ?>
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-xs">
                                     <span class="px-2.5 py-1 rounded-lg font-semibold uppercase <?= $meta['color'] ?>">
@@ -1005,12 +989,15 @@ require_once __DIR__ . '/layout_header.php';
                                     <span class="block text-[10px] text-slate-400 mt-0.5"><?= date('d/m/Y H:i', strtotime($f['created_at'])) ?></span>
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-right text-xs font-semibold space-x-1.5">
+                                    <?php if (has_permission('manage_files')): ?>
+                                        <button type="button" class="file-actions-trigger inline-flex items-center gap-1 rounded-lg bg-coral-500 px-3 py-2 text-xs font-bold text-white shadow-sm" data-file="<?= file_edit_payload($f) ?>" onclick="openFileActions(this)" aria-haspopup="menu" aria-controls="file-actions-menu" aria-expanded="false">Ações <span aria-hidden="true">▾</span></button>
+                                    <?php else: ?>
                                     <?php if ($meta['is_media']): ?>
                                         <button type="button"
                                                 onclick="openMediaPlayer(<?= $f['id'] ?>, <?= htmlspecialchars(json_encode($f['title']), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode($f['original_name']), ENT_QUOTES) ?>, '<?= $meta['media_type'] ?>', '<?= htmlspecialchars($meta['label'], ENT_QUOTES) ?>')"
                                                 class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-coral-500 hover:bg-coral-600 text-white font-semibold text-xs shadow-sm transition-all active:scale-95 cursor-pointer"
                                                 title="Reproduzir">
-                                            <span>▶️</span> Play
+                                            <span>▶️</span> Abrir
                                         </button>
                                     <?php else: ?>
                                         <a href="files.php?action=download&mode=view&id=<?= $f['id'] ?>" target="_blank" rel="noopener noreferrer"
@@ -1028,9 +1015,6 @@ require_once __DIR__ . '/layout_header.php';
                                     </a>
                                     <?php endif; ?>
                                     
-                                    <?php if (has_permission('manage_files')): ?>
-                                        <button type="button" data-file="<?= file_edit_payload($f) ?>" onclick="openEditFile(JSON.parse(this.dataset.file))"
-                                                class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white" title="Editar detalhes">✏️ Editar</button>
                                     <?php endif; ?>
                                 </td>
                             </tr>
@@ -1040,6 +1024,21 @@ require_once __DIR__ . '/layout_header.php';
             </div>
         </div>
     <?php endif; ?>
+<?php endif; ?>
+
+<?php if (has_permission('manage_files') && $choir_id > 0): ?>
+    <div id="file-actions-menu" class="fixed z-[60] hidden w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-800" role="menu" aria-label="Ações do item">
+        <button type="button" id="file-menu-open-media" class="hidden w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-700" role="menuitem" onclick="openSelectedFileMedia()">👁️ Abrir</button>
+        <a id="file-menu-open-link" href="#" target="_blank" rel="noopener noreferrer" class="block px-3 py-2 text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-700" role="menuitem" onclick="closeFileActions()">👁️ Abrir</a>
+        <a id="file-menu-download" href="#" class="block px-3 py-2 text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-700" role="menuitem" onclick="closeFileActions()">📥 Baixar</a>
+        <button type="button" class="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-700" role="menuitem" onclick="editSelectedFile()">✏️ Editar</button>
+        <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="border-t border-slate-200 dark:border-slate-700" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
+            <input type="hidden" name="action" value="delete_file">
+            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="file_id" id="file-menu-delete-id">
+            <button type="submit" class="w-full px-3 py-2 text-left text-sm font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/30" role="menuitem">🗑️ Excluir</button>
+        </form>
+    </div>
 <?php endif; ?>
 
 <!-- ==============================================
@@ -1186,20 +1185,83 @@ require_once __DIR__ . '/layout_header.php';
                         <button type="submit" class="rounded-lg bg-coral-500 px-4 py-2 text-sm font-semibold text-white">Salvar alterações</button>
                     </div>
                 </form>
-                <form action="files.php?choir_id=<?= (int)$choir_id ?>" method="post" class="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700" onsubmit="return confirm('Deseja excluir este item do acervo? Esta ação não pode ser desfeita.')">
-                    <input type="hidden" name="action" value="delete_file">
-                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['file_owner_csrf'], ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="file_id" id="edit_delete_file_id">
-                    <button type="submit" class="w-full rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">🗑️ Excluir este item do acervo</button>
-                </form>
             </div>
         </div>
     </div>
 
     <script>
+    let fileActionsButton = null;
+    let fileActionsItem = null;
+
+    function closeFileActions(returnFocus = false) {
+        const menu = document.getElementById('file-actions-menu');
+        if (menu) menu.classList.add('hidden');
+        if (fileActionsButton) {
+            fileActionsButton.setAttribute('aria-expanded', 'false');
+            if (returnFocus) fileActionsButton.focus();
+        }
+        fileActionsButton = null;
+        fileActionsItem = null;
+    }
+
+    function openFileActions(button) {
+        const menu = document.getElementById('file-actions-menu');
+        if (fileActionsButton === button && !menu.classList.contains('hidden')) {
+            closeFileActions();
+            return;
+        }
+        closeFileActions();
+        const file = JSON.parse(button.dataset.file);
+        const isMedia = ['mp3', 'ogg', 'wav', 'm4a', 'mp4', 'webm'].includes(file.file_type.toLowerCase());
+        fileActionsButton = button;
+        fileActionsItem = file;
+        button.setAttribute('aria-expanded', 'true');
+        document.getElementById('file-menu-open-media').classList.toggle('hidden', !isMedia);
+        document.getElementById('file-menu-open-link').classList.toggle('hidden', isMedia);
+        document.getElementById('file-menu-open-link').href = 'files.php?action=download&mode=view&id=' + encodeURIComponent(file.id);
+        document.getElementById('file-menu-download').classList.toggle('hidden', file.file_type === 'video_url');
+        document.getElementById('file-menu-download').href = 'files.php?action=download&mode=download&id=' + encodeURIComponent(file.id);
+        document.getElementById('file-menu-delete-id').value = file.id;
+        menu.classList.remove('hidden');
+
+        const trigger = button.getBoundingClientRect();
+        const menuWidth = menu.offsetWidth;
+        const menuHeight = menu.offsetHeight;
+        menu.style.left = Math.max(8, Math.min(trigger.right - menuWidth, window.innerWidth - menuWidth - 8)) + 'px';
+        menu.style.top = (trigger.bottom + menuHeight + 6 <= window.innerHeight || trigger.top < menuHeight + 6
+            ? trigger.bottom + 6 : trigger.top - menuHeight - 6) + 'px';
+        (isMedia ? document.getElementById('file-menu-open-media') : document.getElementById('file-menu-open-link')).focus();
+    }
+
+    function openSelectedFileMedia() {
+        if (!fileActionsItem) return;
+        const file = fileActionsItem;
+        closeFileActions();
+        const mediaType = ['mp3', 'ogg', 'wav', 'm4a'].includes(file.file_type.toLowerCase()) ? 'audio' : 'video';
+        openMediaPlayer(file.id, file.title, file.original_name, mediaType, mediaType === 'audio' ? 'Áudio' : 'Vídeo');
+    }
+
+    function editSelectedFile() {
+        if (!fileActionsItem) return;
+        const file = fileActionsItem;
+        closeFileActions();
+        openEditFile(file);
+    }
+
+    document.addEventListener('click', function (event) {
+        const menu = document.getElementById('file-actions-menu');
+        if (menu && !menu.classList.contains('hidden') && !menu.contains(event.target) && !event.target.closest('.file-actions-trigger')) {
+            closeFileActions();
+        }
+    });
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && fileActionsButton) closeFileActions(true);
+    });
+    window.addEventListener('scroll', () => closeFileActions(), true);
+    window.addEventListener('resize', () => closeFileActions());
+
     function openEditFile(file) {
         document.getElementById('edit_file_id').value = file.id;
-        document.getElementById('edit_delete_file_id').value = file.id;
         document.getElementById('edit_title').value = file.title || '';
         const isLink = file.file_type === 'video_url';
         document.getElementById('edit_url_container').classList.toggle('hidden', !isLink);
